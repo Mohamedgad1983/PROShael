@@ -730,12 +730,20 @@ const calculateAverageApprovalTime = (expenses) => {
   return Math.round(totalDays / approvedExpenses.length);
 };
 
-const sendExpenseApprovalNotification = (expense) => {
-  log.info('Sending approval notification for expense', { expense_id: expense.id });
+// Expense notifications are not delivered yet (staff-only records, no member
+// recipient). These must stay async and never throw: callers chain `.catch()`
+// after the DB write, and a sync return value used to crash the request with
+// a TypeError after the expense was already saved.
+const sendExpenseApprovalNotification = async (expense) => {
+  try {
+    log.info('Expense approval notification skipped (not implemented)', { expense_id: expense?.id || null });
+  } catch (_error) { /* logging must never break the request */ }
 };
 
-const sendExpenseStatusNotification = (expense, action) => {
-  log.info('Sending expense status notification', { action, expense_id: expense.id });
+const sendExpenseStatusNotification = async (expense, action) => {
+  try {
+    log.info('Expense status notification skipped (not implemented)', { action, expense_id: expense?.id || null });
+  } catch (_error) { /* logging must never break the request */ }
 };
 
 export default {

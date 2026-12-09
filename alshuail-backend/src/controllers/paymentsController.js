@@ -27,6 +27,36 @@ import {
   isElectronicPaymentMethod,
   normalizePaymentMethod,
 } from '../constants/paymentMethodPolicy.js';
+import { alertStaff, FINANCE_REVIEWER_ROLES } from '../services/staffAlertService.js';
+
+const PAYMENT_CATEGORY_LABELS_AR = Object.freeze({
+  subscription: 'اشتراك',
+  initiative: 'مبادرة',
+  diya: 'دية',
+});
+
+// WhatsApp alert to finance reviewers once a bank-transfer payment has its
+// receipt, which is when it appears in the admin pending list. Fire-and-forget.
+function alertFinanceReviewersOfReceipt(payment, payerName, uploaderId = null) {
+  const category = PAYMENT_CATEGORY_LABELS_AR[payment?.category] || payment?.category || 'دفعة';
+  const amount = Number(payment?.amount);
+  alertStaff({
+    roles: FINANCE_REVIEWER_ROLES,
+    title: 'وصل تحويل بانتظار المراجعة',
+    body: [
+      `النوع: ${category}`,
+      Number.isFinite(amount) ? `المبلغ: ${amount} ريال` : null,
+      payerName ? `العضو: ${payerName}` : null,
+      payment?.reference_number ? `المرجع: ${payment.reference_number}` : null,
+    ].filter(Boolean).join(' - '),
+    eventType: 'payment_receipt_review',
+    relatedId: payment?.id || null,
+    relatedType: 'payment',
+    idempotencyKey: `payment_receipt:${payment?.id}`,
+    // Self-review rule: never alert staff about their own payment.
+    excludeMemberIds: [payment?.payer_id, payment?.beneficiary_id, uploaderId].filter(Boolean),
+  });
+}
 
 export const getAllPayments = async (req, res) => {
   try {
@@ -1761,6 +1791,7 @@ export const uploadPaymentReceipt = async (req, res) => {
       documentId: documentRow.id,
       filePath: uploaded.path
     });
+    alertFinanceReviewersOfReceipt(updatedPayment, payment.payer_full_name?.trim(), memberId);
 
     res.json({
       success: true,

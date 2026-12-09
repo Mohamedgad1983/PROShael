@@ -7,7 +7,11 @@ import {
   saveTayseerDraft, submitTayseerRequest, tayseerDeclarations, tayseerIntakeEnabled, tayseerMemberContext, tayseerNotice,
 } from '../services/tayseerIntake.js';
 
-import { cancelTayseerRequest, loadTayseerInstallments, supplementTayseerRequest, updateTayseerSale } from '../services/tayseerSale.js';
+import {
+  cancelTayseerRequest, isOwnTayseerRequest, loadTayseerInstallments, supplementTayseerRequest, updateTayseerSale,
+} from '../services/tayseerSale.js';
+import { notifyStaff } from '../services/staffAlertService.js';
+import { notifyTayseerMember } from '../services/tayseerNotifications.js';
 
 const router = express.Router();
 router.param('id', (_req, res, next, id) => {
@@ -96,19 +100,33 @@ router.get('/requests/:id/contract', endpoint(async (req, res) => {
 }));
 
 router.post('/requests/:id/cancel', endpoint(async (req, res) => {
-  res.json(await cancelTayseerRequest({ requestId: req.params.id, actor: req.user }));
+  const result = await cancelTayseerRequest({ requestId: req.params.id, actor: req.user });
+  notifyMemberAfterCommit(req.params.id, 'cancelled');
+  res.json(result);
 }));
 
 router.post('/requests/:id/supplement', upload.single('proof'), endpoint(async (req, res) => {
-  res.json(await supplementTayseerRequest({
+  const result = await supplementTayseerRequest({
     requestId: req.params.id, actor: req.user, body: req.body || {}, file: req.file,
-  }));
+  });
+  alertTayseerReviewers(req.params.id, {
+    stage: `supplement:${Date.now()}`, staffRoles: ['intake'],
+    title: 'استكمال بيانات طلب تيسير',
+    body: (number) => `أرفق العضو البيانات المطلوبة لطلب تيسير رقم ${number} وعاد الطلب لقائمة المراجعة.`,
+  });
+  res.json(result);
 }));
 
 router.post('/requests/:id/accept-contract', endpoint(async (req, res) => {
-  res.json(await updateTayseerSale({
+  const result = await updateTayseerSale({
     requestId: req.params.id, action: 'accept_contract', actor: req.user, body: req.body || {},
-  }));
+  });
+  alertTayseerReviewers(req.params.id, {
+    stage: 'contract_accepted', staffRoles: ['institution'],
+    title: 'قبول عقد بيع في برنامج تيسير',
+    body: (number) => `وافق العضو على عقد البيع لطلب تيسير رقم ${number}، والطلب بانتظار تسجيل السند لأمر.`,
+  });
+  res.json(result);
 }));
 
 router.post('/requests', upload.fields([
@@ -117,6 +135,14 @@ router.post('/requests', upload.fields([
   { name: 'salary_certificate', maxCount: 1 },
 ]), endpoint(async (req, res) => {
   const created = await submitTayseerRequest(req.user.id, req.body, req.files || {});
+  if (created?.id) {
+    notifyMemberAfterCommit(created.id, 'received');
+    alertTayseerReviewers(created.id, {
+      stage: 'submitted', staffRoles: ['intake'],
+      title: 'طلب تيسير جديد بانتظار المراجعة',
+      body: (number) => `وصل طلب تيسير جديد رقم ${number} ويحتاج إلى مراجعة الاستقبال.`,
+    });
+  }
   res.status(201).json(created);
 }));
 
@@ -141,6 +167,42 @@ async function requireMemberAccount(req, res, next) {
     log.error('Tayseer member check failed', { code: error.code });
     return res.status(500).json({ error: 'تعذر تنفيذ العملية. حاول مرة أخرى.' });
   }
+}
+
+/** Member inbox notice (WhatsApp copy via the queue) after the action committed. Fire-and-forget. */
+function notifyMemberAfterCommit(requestId, notice) {
+  (async () => {
+    const { rows: [request] } = await pool.query(
+      'SELECT id, member_id, request_number FROM tayseer_requests WHERE id = $1', [requestId]
+    );
+    if (request) { await notifyTayseerMember(pool, request, notice); }
+  })().catch((error) => log.warn('Tayseer member notice failed', { code: error.code }));
+}
+
+/**
+ * WhatsApp alert to the Tayseer staff who act next (plus 'system' and super
+ * admins), sent after the member action has committed. The applicant is never
+ * alerted about their own request. Fire-and-forget: never changes the response.
+ */
+function alertTayseerReviewers(requestId, { stage, staffRoles, title, body }) {
+  (async () => {
+    const { rows: [request] } = await pool.query(
+      'SELECT id, member_id, request_number FROM tayseer_requests WHERE id = $1', [requestId]
+    );
+    if (!request) { return; }
+    await notifyStaff({
+      roles: ['super_admin'],
+      tayseerStaffRoles: [...staffRoles, 'system'],
+      title,
+      body: body(request.request_number || ''),
+      eventType: 'tayseer_review',
+      relatedId: request.id,
+      relatedType: 'tayseer',
+      idempotencyKey: `tayseer:${request.id}:${stage}`,
+      excludeMemberIds: [request.member_id],
+      isExcluded: ({ userId, memberId }) => isOwnTayseerRequest(pool, request.member_id, { id: userId || memberId }),
+    });
+  })().catch((error) => log.warn('Tayseer staff alert failed', { code: error.code }));
 }
 
 function endpoint(handler) {

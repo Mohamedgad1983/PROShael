@@ -1,6 +1,8 @@
 import { syncSubscriptionSinceAddition } from './newMemberSubscriptionPolicy.js';
 import { query, getClient } from './database.js';
 import { log } from '../utils/logger.js';
+import { alertStaff, FINANCE_REVIEWER_ROLES } from './staffAlertService.js';
+import { createMemberNotification } from './notificationService.js';
 import {
   DOCUMENT_CATEGORIES,
   deleteFromSupabase,
@@ -210,6 +212,26 @@ export const createBankTransferRequest = async (transferData) => {
       beneficiary_id,
       amount,
       purpose
+    });
+
+    // Committed: tell finance reviewers on WhatsApp (fire-and-forget).
+    const purposeLabels = { subscription: 'اشتراك', initiative: 'مبادرة', diya: 'دية', general: 'عام' };
+    alertStaff({
+      roles: FINANCE_REVIEWER_ROLES,
+      title: 'طلب تحويل بنكي بانتظار المراجعة',
+      body: [
+        `الغرض: ${purposeLabels[purpose] || purpose || 'عام'}`,
+        `المبلغ: ${numericAmount} ريال`,
+        requester?.full_name ? `مقدم الطلب: ${requester.full_name}` : null,
+        beneficiary?.full_name && String(beneficiary.id) !== String(requester?.id)
+          ? `المستفيد: ${beneficiary.full_name}` : null,
+      ].filter(Boolean).join(' - '),
+      eventType: 'bank_transfer_review',
+      relatedId: transfer.id,
+      relatedType: 'bank_transfer',
+      idempotencyKey: `bank_transfer:${transfer.id}`,
+      // Self-review rule: never alert staff about their own request.
+      excludeMemberIds: [requester_id, beneficiary_id, requester?.id, beneficiary?.id].filter(Boolean),
     });
 
     return withPrivateReceiptUrl(transfer);
@@ -514,6 +536,34 @@ export const approveBankTransfer = async (transferId, reviewerId, notes = '') =>
         reviewerId
       });
 
+      // The payer already gets the payments_whatsapp_receipt trigger receipt
+      // for this 'paid' payment; only the on-behalf beneficiary needs a member
+      // inbox row (which the notifications trigger queues for WhatsApp).
+      // Fire-and-forget after COMMIT so notification failures never undo it.
+      if (transfer.beneficiary_id && String(transfer.beneficiary_id) !== String(transfer.requester_id)) {
+        (async () => {
+          const amountLabel = `${Number(transfer.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
+          let payerName = null;
+          try {
+            const { rows } = await query('SELECT full_name FROM members WHERE id = $1 LIMIT 1', [transfer.requester_id]);
+            payerName = rows[0]?.full_name || null;
+          } catch (_nameError) { /* name is optional */ }
+          await createMemberNotification(transfer.beneficiary_id, {
+            title: 'تم استلام دفعة نيابة عنك',
+            body: payerName
+              ? `سدّد ${payerName} مبلغ ${amountLabel} نيابة عنك عبر تحويل بنكي معتمد.`
+              : `تم اعتماد تحويل بنكي بمبلغ ${amountLabel} لصالحك.`,
+            type: 'payment_receipt',
+            priority: 'high',
+            relatedId: payment.id,
+            relatedType: 'payment',
+            data: { payment_id: payment.id, bank_transfer_id: transferId, purpose: transfer.purpose || null }
+          });
+        })().catch((notifyError) => {
+          log.warn('Bank transfer approval notification failed (non-blocking)', { transferId, error: notifyError.message });
+        });
+      }
+
       return {
         transfer: updatedTransfer,
         payment
@@ -597,6 +647,23 @@ export const rejectBankTransfer = async (transferId, reviewerId, reason) => {
       reviewerId,
       reason
     });
+
+    // Tell the requester why, so they can fix and resubmit. No payment row
+    // exists for a rejection, so no trigger receipt can duplicate this.
+    if (updatedTransfer.requester_id) {
+      const amountLabel = `${Number(updatedTransfer.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
+      createMemberNotification(updatedTransfer.requester_id, {
+        title: 'تم رفض طلب التحويل البنكي',
+        body: `تم رفض تحويلك البنكي بمبلغ ${amountLabel}. السبب: ${reason.trim()}`,
+        type: 'payment_receipt',
+        priority: 'high',
+        relatedId: transferId,
+        relatedType: 'bank_transfer',
+        data: { bank_transfer_id: transferId, status: 'rejected' }
+      }).catch((notifyError) => {
+        log.warn('Bank transfer rejection notification failed (non-blocking)', { transferId, error: notifyError.message });
+      });
+    }
 
     return updatedTransfer;
   } catch (error) {

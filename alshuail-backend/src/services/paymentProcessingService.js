@@ -1,7 +1,7 @@
 import { syncSubscriptionSinceAddition } from './newMemberSubscriptionPolicy.js';
 import { query, getClient } from './database.js';
 import { log } from '../utils/logger.js';
-import { sendPushNotification } from './notificationService.js';
+import { createMemberNotification, sendPushNotification } from './notificationService.js';
 import {
   SUBSCRIPTION_POLICY,
   clampSubscriptionBalance,
@@ -24,6 +24,10 @@ function isGatewayManagedPayment(payment) {
     || String(payment?.gateway_payment_id || '').trim()
     || GATEWAY_PAYMENT_METHODS.has(String(payment?.payment_method || '').trim().toLowerCase())
   );
+}
+
+function formatSar(value) {
+  return `${(Number(value) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
 }
 
 function gatewayManagedStatusError() {
@@ -472,6 +476,31 @@ export class PaymentProcessingService {
       // Audit log failure must not break the approval flow.
       log.warn('Could not write notification_logs entry', { error: err.message });
     }
+
+    // The payer's WhatsApp receipt comes from the payments_whatsapp_receipt
+    // trigger. For an on-behalf payment the beneficiary would otherwise hear
+    // nothing, so write their member inbox row (queued for WhatsApp by the
+    // notifications trigger, keyed payment:<id>:<beneficiary> via payment_id).
+    if (payment.beneficiary_id && String(payment.beneficiary_id) !== String(payment.payer_id)) {
+      try {
+        await createMemberNotification(payment.beneficiary_id, {
+          title: 'تم استلام دفعة نيابة عنك',
+          body: payment.payer?.full_name
+            ? `سدّد ${payment.payer.full_name} مبلغ ${formatSar(amount)} نيابة عنك.`
+            : `تم اعتماد دفعة بمبلغ ${formatSar(amount)} لصالحك.`,
+          type: 'payment_receipt',
+          priority: 'high',
+          relatedId: payment.id,
+          relatedType: 'payment',
+          data: { payment_id: payment.id, category: payment.category || null, on_behalf: true }
+        });
+      } catch (err) {
+        log.warn('Beneficiary approval notification failed (non-blocking)', {
+          paymentId: payment.id,
+          error: err.message
+        });
+      }
+    }
   }
 
   /**
@@ -490,22 +519,28 @@ export class PaymentProcessingService {
     const trimmedReason = (reason && String(reason).trim()) || null;
     const title = 'تم رفض دفعتك';
     const body  = trimmedReason
-      ? `تم رفض دفعتك بمبلغ ${amount} ر.س. السبب: ${trimmedReason}`
-      : `تم رفض دفعتك بمبلغ ${amount} ر.س. الرجاء التواصل مع الإدارة أو إعادة رفع إيصال صحيح.`;
+      ? `تم رفض دفعتك بمبلغ ${formatSar(amount)}. السبب: ${trimmedReason}`
+      : `تم رفض دفعتك بمبلغ ${formatSar(amount)}. الرجاء التواصل مع الإدارة أو إعادة رفع إيصال صحيح.`;
 
+    // Member inbox row (push + WhatsApp queue via the notifications trigger).
+    // No payment_id in metadata on purpose: a rejection must not share the
+    // payment receipt's WhatsApp idempotency key.
     let sendResult = { success: false, error: 'not_sent' };
     try {
-      sendResult = await sendPushNotification(
-        payment.payer_id,
-        { title, body },
-        {
-          type: 'payment_rejected',
-          paymentId: String(payment.id),
-          amount: String(amount),
-          category: String(payment.category || ''),
-          reason: trimmedReason || ''
+      sendResult = await createMemberNotification(payment.payer_id, {
+        title,
+        body,
+        type: 'payment_receipt',
+        priority: 'high',
+        relatedId: payment.id,
+        relatedType: 'payment',
+        data: {
+          rejected_payment_id: payment.id,
+          status: 'rejected',
+          category: payment.category || null,
+          reason: trimmedReason
         }
-      );
+      }) || sendResult;
     } catch (err) {
       sendResult = { success: false, error: err.message };
     }

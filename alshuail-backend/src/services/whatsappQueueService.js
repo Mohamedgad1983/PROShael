@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { getClient, query } from './database.js';
 import { normalizeWhatsAppPhone } from './waslatechService.js';
 import * as waslatech from './waslatechService.js';
+import * as hrwhats from './hrwhatsService.js';
 import { log } from '../utils/logger.js';
+import { WHATSAPP_CAMPAIGN_ROLES } from '../config/whatsappTemplates.js';
+
+export { WHATSAPP_CAMPAIGN_ROLES };
 
 export const whatsappQueueEnabled = () => process.env.WHATSAPP_QUEUE_ENABLED === 'true';
 const LOCK_ID = 19092026;
@@ -11,9 +15,48 @@ const eventColumns = Object.freeze({
   subscription_payment_confirmed: 'payment_receipts', initiative_payment_confirmed: 'initiative_payment_receipts',
   event_invitation: 'event_invitations', diya_update: 'diya_updates',
   general_announcement: 'general_announcements', initiative_contributor_thanked: 'general_announcements',
+  news_announcement: 'general_announcements', initiative_announcement: 'general_announcements',
   financing_installment_reminder: 'financing_updates', family_financing_status_update: 'financing_updates',
   legal_document_signature_requested: 'document_signature_requests', crisis_alert: 'crisis_alerts',
+  legal_document_completed: 'document_signature_requests',
+  balance_adjustment: 'payment_receipts', payment_approved: 'payment_receipts', payment_rejected: 'payment_receipts',
 });
+// One-off transactional notices about the member's own request: only
+// enable_whatsapp=false suppresses them (no category toggle exists for them,
+// and the marketing opt-out must not hide them).
+const ALWAYS_ON_EVENT_TYPES = new Set([
+  'member_registration_approved', 'member_registration_rejected', 'family_tree_addition_reviewed',
+]);
+const ALWAYS_ON_EVENT_PREFIXES = ['marriage_support'];
+/** Member preference column gating an event type; null = only enable_whatsapp applies. */
+export function eventPreferenceColumn(eventType) {
+  const type = typeof eventType === 'string' ? eventType : '';
+  if (Object.hasOwn(eventColumns, type)) { return eventColumns[type]; }
+  if (type.startsWith('tayseer_')) { return 'financing_updates'; }
+  if (ALWAYS_ON_EVENT_TYPES.has(type) || ALWAYS_ON_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix))) { return null; }
+  return 'general_announcements';
+}
+
+// Staff review alerts go to staff (who may also be members): member category
+// preferences never suppress them, only enable_whatsapp=false does.
+const isStaffEvent = (eventType) => typeof eventType === 'string' && eventType.startsWith('staff_');
+// Small provider-agnostic gap between sends inside one batch (batch size and
+// interval stay controlled by whatsapp_delivery_settings).
+export function sendPacingMs(value = process.env.WHATSAPP_QUEUE_SEND_DELAY_MS) {
+  const ms = value === undefined || value === '' ? 500 : Number(value);
+  return Number.isFinite(ms) ? Math.min(5000, Math.max(0, Math.trunc(ms))) : 500;
+}
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// Provider readiness before claiming a job. WaslaTech keeps its device-queue
+// gate; HRwhats has no status endpoint, so it is ready when configured.
+async function providerReady(force) {
+  if (hrwhats.isSelected()) { return (await hrwhats.getDeliveryState()).ready === true; }
+  if (waslatech.isSelected()) {
+    const state = force ? await waslatech.getDeliveryState({ force:true }) : await waslatech.getDeliveryState();
+    return state.ready && !(state.queued >= 5);
+  }
+  return true;
+}
 export function validateWhatsAppSettings({ enabled, batch_size, interval_seconds }) {
   if (typeof enabled !== 'boolean' || !Number.isInteger(batch_size) || batch_size < 1 || batch_size > 100
       || !Number.isInteger(interval_seconds) || interval_seconds < 60 || interval_seconds > 86400) {
@@ -47,16 +90,16 @@ export async function processWhatsAppBatch(deps = {}) {
     await client.query("UPDATE whatsapp_delivery_queue SET status='unknown',completed_at=NOW() WHERE status='sending'");
     const settings = (await client.query('SELECT *, next_batch_at <= NOW() AS due FROM whatsapp_delivery_settings WHERE id=true')).rows[0];
     if (!settings?.enabled || !settings.due) { return { attempted: 0 }; }
-    if (!deps.send && waslatech.isSelected()) {
-      const state = await waslatech.getDeliveryState();
-      if (!state.ready || state.queued >= 5) { return { attempted:0 }; }
-    }
+    if (!deps.send && !(await providerReady(false))) { return { attempted:0 }; }
     const send = deps.send || (await import('./notificationService.js')).deliverWhatsAppNotification;
+    const pacingMs = sendPacingMs(deps.pacingMs);
+    const wait = deps.sleep || sleep;
+    let paceNext = false;
     for (let index = 0; index < settings.batch_size; index++) {
-      if (!deps.send && waslatech.isSelected()) {
-        const state = await waslatech.getDeliveryState({ force:true });
-        if (!state.ready || state.queued >= 5) { break; }
-      }
+      // Pace before claiming the next job so nothing sits in 'sending' while waiting.
+      if (paceNext && pacingMs > 0) { await wait(pacingMs); }
+      paceNext = false;
+      if (!deps.send && !(await providerReady(true))) { break; }
       const active = (await client.query('SELECT enabled FROM whatsapp_delivery_settings WHERE id=true')).rows[0];
       if (!active?.enabled) { break; }
       const { rows } = await client.query(`UPDATE whatsapp_delivery_queue SET status='sending',started_at=NOW()
@@ -72,11 +115,18 @@ export async function processWhatsAppBatch(deps = {}) {
         const recipient = (await client.query(`SELECT m.phone,m.whatsapp_number,m.is_active,to_jsonb(p) AS preferences
           FROM members m LEFT JOIN user_notification_preferences p ON p.member_id=m.id WHERE m.id=$1`, [job.member_id])).rows[0];
         const prefs = recipient?.preferences;
-        const eventColumn = eventColumns[job.event_type] || 'general_announcements';
-        if (!recipient || recipient.is_active === false || prefs?.enable_whatsapp === false || prefs?.[eventColumn] === false) {
-          result = { skipped: true };
+        if (isStaffEvent(job.event_type)) {
+          // Staff alerts carry the resolved staff phone; the linked member row is optional.
+          if (prefs?.enable_whatsapp === false || (!job.phone && !recipient)) { result = { skipped: true }; }
+          phone = job.phone || recipient?.whatsapp_number || recipient?.phone;
+        } else {
+          const eventColumn = eventPreferenceColumn(job.event_type);
+          if (!recipient || recipient.is_active === false || prefs?.enable_whatsapp === false
+              || (eventColumn && prefs?.[eventColumn] === false)) {
+            result = { skipped: true };
+          }
+          phone = recipient?.whatsapp_number || recipient?.phone || job.phone;
         }
-        phone = recipient?.whatsapp_number || recipient?.phone;
         // Honor quiet hours at delivery, not only when a campaign is scheduled.
         if (!result && prefs?.quiet_hours_enabled && prefs.quiet_hours_start && prefs.quiet_hours_end) {
           const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
@@ -90,7 +140,12 @@ export async function processWhatsAppBatch(deps = {}) {
       }
       if (!result) {
         attempted++;
-        try { result = await send(phone, job.body, { idempotencyKey: job.idempotency_key }); }
+        paceNext = true;
+        try {
+          result = await send(phone, job.body, {
+            idempotencyKey: job.idempotency_key, eventType: job.event_type, campaignId: job.campaign_id || null,
+          });
+        }
         catch { result = { status: 'unknown' }; }
       }
       const status = result.skipped ? 'skipped' : result.success ? 'accepted' : result.status === 'unknown' ? 'unknown' : 'failed';

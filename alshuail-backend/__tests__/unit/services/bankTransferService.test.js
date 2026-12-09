@@ -4,6 +4,7 @@ const mockQuery = jest.fn();
 const mockGetClient = jest.fn();
 const mockUploadDocument = jest.fn();
 const mockDeleteDocument = jest.fn();
+const mockCreateMemberNotification = jest.fn(() => Promise.resolve({ success: true }));
 
 jest.unstable_mockModule('../../../src/services/database.js', () => ({
   query: mockQuery,
@@ -15,12 +16,22 @@ jest.unstable_mockModule('../../../src/config/documentStorage.js', () => ({
   deleteFromSupabase: mockDeleteDocument,
   getSignedUrl: jest.fn((filePath) => `/api/documents/file/signed-${encodeURIComponent(filePath)}`),
 }));
+jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({
+  createMemberNotification: mockCreateMemberNotification,
+}));
+jest.unstable_mockModule('../../../src/services/staffAlertService.js', () => ({
+  FINANCE_REVIEWER_ROLES: Object.freeze(['super_admin', 'financial_manager']),
+  alertStaff: jest.fn(),
+  notifyStaff: jest.fn(() => Promise.resolve({ queued: 0 })),
+  default: {},
+}));
 jest.unstable_mockModule('../../../src/utils/logger.js', () => ({
   log: { error: jest.fn(), info: jest.fn(), warn: jest.fn() },
 }));
 
 const {
   approveBankTransfer,
+  rejectBankTransfer,
   createBankTransferRequest,
   uploadReceipt,
 } = await import('../../../src/services/bankTransferService.js');
@@ -160,6 +171,81 @@ describe('bank-transfer approval serialization and evidence', () => {
     expect(result.payment).toEqual(expect.objectContaining({
       id: PAYMENT_ID,
       receipt_document_id: DOCUMENT_ID,
+    }));
+  });
+});
+
+const flushAsync = () => new Promise((resolve) => setImmediate(resolve));
+
+const approvalClient = (row) => ({
+  query: jest.fn()
+    .mockResolvedValueOnce({ rows: [] })
+    .mockResolvedValueOnce({ rows: [row] })
+    .mockResolvedValueOnce({ rows: [{ pg_advisory_xact_lock: '' }] })
+    .mockResolvedValueOnce({ rows: [{ id: DOCUMENT_ID }] })
+    .mockResolvedValueOnce({ rows: [{ ...row, status: 'approved' }] })
+    .mockResolvedValueOnce({ rows: [{ id: PAYMENT_ID, receipt_document_id: DOCUMENT_ID }] })
+    .mockResolvedValueOnce({ rows: [] }),
+  release: jest.fn(),
+});
+
+describe('bank-transfer member notifications', () => {
+  test('approval on behalf notifies the beneficiary with a payment-keyed member row', async () => {
+    mockGetClient.mockResolvedValueOnce(approvalClient(transfer()));
+    mockQuery.mockResolvedValueOnce({ rows: [{ full_name: 'سعد' }] });
+
+    await approveBankTransfer(TRANSFER_ID, REVIEWER_ID);
+    await flushAsync();
+
+    expect(mockCreateMemberNotification).toHaveBeenCalledTimes(1);
+    expect(mockCreateMemberNotification).toHaveBeenCalledWith(BENEFICIARY_ID, expect.objectContaining({
+      type: 'payment_receipt',
+      relatedId: PAYMENT_ID,
+      body: expect.stringContaining('125 ر.س'),
+      data: expect.objectContaining({ payment_id: PAYMENT_ID, bank_transfer_id: TRANSFER_ID }),
+    }));
+  });
+
+  test('self approval adds no row because the payment trigger already sends the receipt', async () => {
+    mockGetClient.mockResolvedValueOnce(approvalClient(transfer({ beneficiary_id: REQUESTER_ID })));
+
+    await approveBankTransfer(TRANSFER_ID, REVIEWER_ID);
+    await flushAsync();
+
+    expect(mockCreateMemberNotification).not.toHaveBeenCalled();
+  });
+
+  test('approval still succeeds when the notification fails', async () => {
+    mockGetClient.mockResolvedValueOnce(approvalClient(transfer()));
+    mockQuery.mockRejectedValueOnce(new Error('db down'));
+    mockCreateMemberNotification.mockRejectedValueOnce(new Error('notify down'));
+
+    await expect(approveBankTransfer(TRANSFER_ID, REVIEWER_ID)).resolves.toEqual(expect.objectContaining({
+      payment: expect.objectContaining({ id: PAYMENT_ID }),
+    }));
+    await flushAsync();
+  });
+
+  test('rejection notifies the requester with the reason', async () => {
+    const rejected = transfer({ status: 'rejected' });
+    const client = {
+      query: jest.fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [transfer()] })
+        .mockResolvedValueOnce({ rows: [rejected] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] }),
+      release: jest.fn(),
+    };
+    mockGetClient.mockResolvedValueOnce(client);
+
+    await rejectBankTransfer(TRANSFER_ID, REVIEWER_ID, '  الإيصال غير واضح  ');
+
+    expect(mockCreateMemberNotification).toHaveBeenCalledWith(REQUESTER_ID, expect.objectContaining({
+      title: 'تم رفض طلب التحويل البنكي',
+      body: 'تم رفض تحويلك البنكي بمبلغ 125 ر.س. السبب: الإيصال غير واضح',
+      relatedId: TRANSFER_ID,
+      relatedType: 'bank_transfer',
     }));
   });
 });

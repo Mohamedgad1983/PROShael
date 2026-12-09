@@ -11,20 +11,21 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { log } from '../utils/logger.js';
+import { broadcastToMembersSafely, campaignIdFor, shortSummary } from '../services/memberBroadcastService.js';
 
 const router = express.Router();
 
 // Helper function to check if user is admin
-const isAdmin = async (userId) => {
+const getUserRole = async (userId) => {
     try {
         const result = await query('SELECT role FROM users WHERE id = $1', [userId]);
-        const user = result.rows[0];
-        return user?.role === 'admin' || user?.role === 'super_admin';
+        return result.rows[0]?.role || null;
     } catch (error) {
         log.error('Error checking admin status', { error: error.message });
-        return false;
+        return null;
     }
 };
+const isAdminRole = (role) => role === 'admin' || role === 'super_admin';
 
 // Admin middleware
 const adminOnly = async (req, res, next) => {
@@ -36,8 +37,11 @@ const adminOnly = async (req, res, next) => {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const admin = await isAdmin(userId);
+    const role = await getUserRole(userId);
+    const admin = isAdminRole(role);
     log.info('[adminOnly] isAdmin result', { admin, userId });
+    // Read by routes that need finer checks (e.g. who may send paid WhatsApp).
+    req.newsAdminRole = role;
 
     if (!admin) {
         log.info('[adminOnly] User is not admin - Forbidden', { userId });
@@ -330,7 +334,28 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, async (req, 
 
         log.info('[Push Notification] Found active members', { count: members.length });
 
-        // Create ONE notification for admin to track this broadcast
+        const newsTitle = news.title_ar || news.title || 'خبر جديد';
+        const newsSummary = news.content_ar || news.content || news.content_en || '';
+        const broadcast = await broadcastToMembersSafely({
+            keyPrefix: `news:${news.id}`,
+            title: newsTitle,
+            message: shortSummary(newsSummary, 500),
+            summary: newsSummary,
+            type: 'news',
+            notificationType: 'news_announcement',
+            eventType: 'news_announcement',
+            priority: news.priority || 'normal',
+            relatedId: news.id,
+            relatedType: 'news',
+            actionUrl: `/news/${news.id}`,
+            icon: '📢',
+            metadata: { news_id: news.id, broadcast: true },
+            sendWhatsApp: req.body?.send_whatsapp === true,
+            campaignId: campaignIdFor(news.id, `news:${news.id}`),
+            createdBy: req.user.id
+        }, { requesterRole: req.newsAdminRole });
+
+        // One admin row tracks who triggered the broadcast (no member_id, so no WhatsApp).
         const adminNotification = {
             user_id: req.user.id,  // Admin who sent the notification
             type: 'news_broadcast',
@@ -340,13 +365,15 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, async (req, 
             message: `تم إرسال إشعار بالخبر "${news.title_ar || news.title}" إلى ${members.length} عضو من أعضاء العائلة`,
             message_ar: `تم إرسال إشعار بالخبر "${news.title_ar || news.title}" إلى ${members.length} عضو من أعضاء العائلة`,
             related_id: news.id,
-            related_type: 'news',
+            related_type: 'news_broadcast',
             icon: '📢',
             action_url: `/admin/news`,
             is_read: false,
             metadata: JSON.stringify({
                 broadcast_to: members.length,
-                member_ids: members.map(m => m.id),
+                inbox_created: broadcast.inbox_created,
+                whatsapp_requested: broadcast.whatsapp_requested,
+                whatsapp_queued: broadcast.whatsapp_queued,
                 news_title: news.title_ar || news.title
             })
         };
@@ -383,7 +410,13 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, async (req, 
             message: `إشعار تم إرساله إلى ${members.length} عضو بنجاح!`,
             messageEn: `Notification sent to ${members.length} members successfully!`,
             recipient_count: members.length,
-            devices_sent: devicesSent
+            devices_sent: devicesSent,
+            inbox_created: broadcast.inbox_created,
+            inbox_skipped_reason: broadcast.inbox_skipped_reason,
+            whatsapp_requested: broadcast.whatsapp_requested,
+            whatsapp_queued: broadcast.whatsapp_queued,
+            whatsapp_failed: broadcast.whatsapp_failed,
+            whatsapp_skipped_reason: broadcast.whatsapp_skipped_reason
         });
     } catch (error) {
         log.error('[Push Notification] Error', { error: error.message });

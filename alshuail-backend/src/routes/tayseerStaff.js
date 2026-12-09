@@ -5,6 +5,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import { pool } from '../config/database.js';
 import { log } from '../utils/logger.js';
 import { tayseerIntakeEnabled } from '../services/tayseerIntake.js';
+import { TAYSEER_STATUS_NOTICE, notifyTayseerMember } from '../services/tayseerNotifications.js';
 
 import { addTayseerSupportMovement, getTayseerReport, getTayseerSupport } from '../services/tayseerReports.js';
 import {
@@ -208,9 +209,13 @@ router.post('/requests/:id/sale/:action', (req, res, next) => {
   }
   return next();
 }, uploadProof, endpoint(async (req, res) => {
-  res.json(await updateTayseerSale({
+  const result = await updateTayseerSale({
     requestId: req.params.id, action: req.params.action, actor: req.user, body: req.body || {}, file: req.file,
-  }));
+  });
+  if (req.params.action === 'prepare_contract') {
+    notifyMemberAfterCommit(req.params.id, 'contract_ready');
+  }
+  res.json(result);
 }));
 
 router.post('/requests/:id/collections', (req, res, next) => {
@@ -222,9 +227,11 @@ router.post('/requests/:id/collections', (req, res, next) => {
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date());
-  res.json(await recordTayseerCollection({
+  const result = await recordTayseerCollection({
     requestId: req.params.id, actor: req.user, body: req.body || {}, file: req.file, today,
-  }));
+  });
+  notifyMemberAfterCommit(req.params.id, 'installment_collected', `collection-${Date.now()}`);
+  res.json(result);
 }));
 
 router.post('/requests/:id/settlements', limitTo(['executive']), uploadProof, endpoint(async (req, res) => {
@@ -247,7 +254,7 @@ async function transitionRequest(req, to, rule, reason) {
   try {
     await db.query('BEGIN');
     const { rows: [request] } = await db.query(
-      'SELECT status, requires_exception, member_id FROM tayseer_requests WHERE id = $1 FOR UPDATE', [req.params.id]
+      'SELECT status, requires_exception, member_id, request_number FROM tayseer_requests WHERE id = $1 FOR UPDATE', [req.params.id]
     );
     if (!request || !rule.from.includes(request.status) || await isOwnTayseerRequest(db, request.member_id, req.user)) {
       await db.query('ROLLBACK');
@@ -269,13 +276,22 @@ async function transitionRequest(req, to, rule, reason) {
     }
 
     await db.query('UPDATE tayseer_requests SET status = $2 WHERE id = $1', [req.params.id, to]);
-    await db.query(
+    const { rows: [event] } = await db.query(
       `INSERT INTO tayseer_events (request_id, actor_id, actor_name, from_status, to_status, reason)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
       [req.params.id, req.user.id, req.user.full_name || req.user.fullName || req.user.name || req.user.id,
         request.status, to, reason || null]
     );
     await db.query('COMMIT');
+    const notice = TAYSEER_STATUS_NOTICE[to];
+    if (notice) {
+      // Non-terminal steps can repeat (needs_information -> supplement -> in_review ...),
+      // so they are keyed per transition; terminal notices stay one per request.
+      const suffix = TERMINAL_NOTICES.has(notice) ? null : (event?.id ? `event-${event.id}` : `at-${Date.now()}`);
+      void notifyTayseerMember(pool, {
+        id: req.params.id, member_id: request.member_id, request_number: request.request_number,
+      }, notice, { suffix });
+    }
     return { status: 200, body: { status: to } };
   } catch (error) {
     await db.query('ROLLBACK');
@@ -283,6 +299,18 @@ async function transitionRequest(req, to, rule, reason) {
   } finally {
     db.release();
   }
+}
+
+const TERMINAL_NOTICES = new Set(['approved', 'rejected', 'cancelled', 'defaulted']);
+
+/** Member notice after the staff action has committed. Fire-and-forget. */
+function notifyMemberAfterCommit(requestId, notice, suffix = null) {
+  (async () => {
+    const { rows: [request] } = await pool.query(
+      'SELECT id, member_id, request_number FROM tayseer_requests WHERE id = $1', [requestId]
+    );
+    if (request) { await notifyTayseerMember(pool, request, notice, { suffix }); }
+  })().catch((error) => log.warn('Tayseer member notice failed', { code: error.code }));
 }
 
 function endpoint(handler) {

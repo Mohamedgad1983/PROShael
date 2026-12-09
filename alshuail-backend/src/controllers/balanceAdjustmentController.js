@@ -21,6 +21,7 @@
 
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { createMemberNotification } from '../services/notificationService.js';
 import {
   SUBSCRIPTION_POLICY,
   clampSubscriptionBalance,
@@ -260,6 +261,33 @@ export const adjustBalance = async (req, res) => {
       previousBalance,
       newBalance,
       adjusted_by: req.user.email
+    });
+
+    // Tell the member their balance changed (inbox row → WhatsApp queue).
+    // Fire-and-forget: the adjustment is already saved and must not fail here.
+    const formatSar = (value) => `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
+    const adjustmentLabels = {
+      credit: `إضافة ${formatSar(amount)} إلى رصيدك`,
+      yearly_payment: `تسجيل دفعة سنوية بمبلغ ${formatSar(amount)}`,
+      debit: `خصم ${formatSar(amount)} من رصيدك`,
+      correction: 'تصحيح رصيدك',
+      initial_balance: `تسجيل رصيد افتتاحي بمبلغ ${formatSar(amount)}`
+    };
+    createMemberNotification(member_id, {
+      title: 'تم تعديل رصيدك',
+      body: `${adjustmentLabels[adjustment_type] || 'تعديل رصيدك'}. الرصيد الحالي: ${formatSar(newBalance)}.`,
+      type: 'balance_adjustment',
+      priority: 'high',
+      relatedId: adjustment?.id || null,
+      relatedType: 'balance_adjustment',
+      data: {
+        balance_adjustment_id: adjustment?.id || null,
+        adjustment_type,
+        previous_balance: previousBalance,
+        new_balance: newBalance
+      }
+    }).catch((notifyError) => {
+      log.warn('Balance adjustment notification failed (non-blocking)', { member_id, error: notifyError.message });
     });
 
     res.json({
@@ -579,7 +607,10 @@ export const bulkRestoreBalances = async (req, res) => {
       success_count: results.success.length,
       failed_count: results.failed.length,
       skipped_count: results.skipped.length,
-      adjusted_by: req.user.email
+      adjusted_by: req.user.email,
+      // Bulk restore is a data-repair operation: members are intentionally
+      // not notified (no inbox/WhatsApp fan-out) for recalculated balances.
+      member_notifications: 'skipped'
     });
 
     res.json({

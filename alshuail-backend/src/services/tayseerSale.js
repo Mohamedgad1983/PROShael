@@ -3,6 +3,8 @@ import { pool } from './database.js';
 import { log } from '../utils/logger.js';
 import { validateTayseerSchedule, tayseerRepaymentStatus } from './tayseerPolicy.js';
 import { isTayseerWebUrl, validFileSignature } from './tayseerIntake.js';
+import { notifyStaff } from './staffAlertService.js';
+import { notifyTayseerMember } from './tayseerNotifications.js';
 
 const states = {
   start_purchase: { from: 'approved', to: 'purchasing' },
@@ -286,6 +288,27 @@ export async function alertTayseerDefault(db, request) {
   } catch (error) {
     await db.query('ROLLBACK TO SAVEPOINT tayseer_default_alert');
     log.error('Tayseer default alert failed', { code: error.code });
+  }
+  // WhatsApp copies: collections staff (never the defaulting member) and the member.
+  // Each runs in its own savepoint so a failed copy cannot undo the default.
+  await inSavepoint(db, 'tayseer_default_staff', () => notifyStaff({
+    roles: [], tayseerStaffRoles: ['collections', 'executive'],
+    title: 'تعثر عملية في برنامج تيسير',
+    body: `طلب تيسير رقم ${request.request_number} تجاوز مدة التأخر المحددة ويتطلب اتخاذ إجراءات المطالبة.`,
+    eventType: 'tayseer_default', relatedId: request.id, relatedType: 'tayseer',
+    idempotencyKey: `tayseer-default:${request.id}`, excludeMemberIds: [request.member_id],
+  }, (sql, params) => db.query(sql, params)));
+  await inSavepoint(db, 'tayseer_default_member', () => notifyTayseerMember(db, request, 'defaulted'));
+}
+
+async function inSavepoint(db, name, work) {
+  await db.query(`SAVEPOINT ${name}`);
+  try {
+    await work();
+    await db.query(`RELEASE SAVEPOINT ${name}`);
+  } catch (error) {
+    await db.query(`ROLLBACK TO SAVEPOINT ${name}`);
+    log.warn('Tayseer default copy failed', { step: name, code: error.code });
   }
 }
 

@@ -24,7 +24,7 @@ jest.unstable_mockModule('../../../src/controllers/fundBalanceController.js', ()
   getCurrentBalance: jest.fn()
 }));
 
-const { getExpenseById, updateExpense } = await import('../../../src/controllers/expensesController.js');
+const { getExpenseById, updateExpense, approveExpense } = await import('../../../src/controllers/expensesController.js');
 
 const expenseId = '2cc52c0e-6942-4d52-a8c7-7550cbf9479c';
 
@@ -84,5 +84,29 @@ describe('expense controller authorization failures', () => {
     expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
       code: 'INSUFFICIENT_PRIVILEGES'
     }));
+  });
+});
+
+describe('expense approval notification stub', () => {
+  beforeEach(() => {
+    query.mockReset();
+  });
+
+  test.each(['approve', 'reject'])('returns 200 after %s instead of crashing in the notification stub', async (action) => {
+    const current = { id: expenseId, status: 'pending', amount: '500.00' };
+    query
+      .mockResolvedValueOnce({ rows: [current] })
+      .mockResolvedValueOnce({ rows: [{ ...current, status: action === 'approve' ? 'approved' : 'rejected' }] });
+    const response = makeResponse();
+
+    await approveExpense({
+      user: { id: 'a4ed9af4-6d4b-4d49-a552-40045e8a1b29', role: 'financial_manager' },
+      params: { expenseId },
+      body: { action, notes: 'ملاحظة' },
+      ip: '127.0.0.1'
+    }, response);
+
+    expect(response.status).not.toHaveBeenCalledWith(500);
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
   });
 });

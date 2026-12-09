@@ -310,7 +310,59 @@ export const config = {
     token: getString('ULTRAMSG_TOKEN'),
     enabled: !!(getString('ULTRAMSG_INSTANCE_ID') && getString('ULTRAMSG_TOKEN')),
   },
+
+  // WhatsApp member/staff notifications. WHATSAPP_NOTIFICATION_PROVIDER picks
+  // hrwhats | waslatech; empty keeps UltraMsg/Twilio. Missing HRwhats settings
+  // are never fatal: the queue worker simply waits until the token is set.
+  // The token is read by src/services/hrwhatsService.js directly from the
+  // environment and is never surfaced here or in logs.
+  whatsappNotifications: {
+    provider: getString('WHATSAPP_NOTIFICATION_PROVIDER', '').trim().toLowerCase(),
+    queueEnabled: getBoolean('WHATSAPP_QUEUE_ENABLED', false),
+    sendDelayMs: getInt('WHATSAPP_QUEUE_SEND_DELAY_MS', 500),
+    hrwhats: {
+      configured: !!getString('HRWHATS_API_TOKEN', '').trim(),
+      apiBaseUrl: getString('HRWHATS_API_BASE_URL').trim() || 'https://app.hrwhats.com/api',
+      templateLanguage: getString('HRWHATS_TEMPLATE_LANG').trim() || 'ar',
+      templates: {
+        update: getString('HRWHATS_TEMPLATE_UPDATE').trim() || 'alshuail_update',
+        announcement: getString('HRWHATS_TEMPLATE_ANNOUNCEMENT').trim() || 'alshuail_announcement',
+        staff: getString('HRWHATS_TEMPLATE_STAFF').trim() || 'alshuail_staff_alert',
+      },
+    },
+  },
 };
+
+// Non-fatal validation of the HRwhats settings (warnings only, never secrets).
+const whatsappSettingWarnings = () => {
+  const warnings = [];
+  const { provider, hrwhats } = config.whatsappNotifications;
+  if (provider && !['hrwhats', 'waslatech'].includes(provider)) {
+    warnings.push(`WHATSAPP_NOTIFICATION_PROVIDER="${provider}" is not recognised; UltraMsg/Twilio will be used.`);
+  }
+  // The WaslaTech selector (also used by OTP) compares the raw value exactly.
+  const rawProvider = getString('WHATSAPP_NOTIFICATION_PROVIDER', '');
+  if (provider === 'waslatech' && rawProvider !== provider) {
+    warnings.push('WHATSAPP_NOTIFICATION_PROVIDER must be exactly "waslatech" (lowercase, no spaces) to select WaslaTech; UltraMsg/Twilio will be used.');
+  }
+  if (provider === 'hrwhats') {
+    if (!hrwhats.configured) {
+      warnings.push('WHATSAPP_NOTIFICATION_PROVIDER=hrwhats but HRWHATS_API_TOKEN is not set. WhatsApp queue delivery will wait.');
+    }
+    let validBase = false;
+    try { validBase = new URL(hrwhats.apiBaseUrl).protocol === 'https:'; } catch { validBase = false; }
+    if (!validBase) { warnings.push('HRWHATS_API_BASE_URL must be an https URL. WhatsApp queue delivery will wait.'); }
+    for (const [key, name] of Object.entries(hrwhats.templates)) {
+      if (!/^[a-z0-9_]{1,512}$/.test(name)) {
+        warnings.push(`HRwhats ${key} template name must be lowercase letters, digits and underscores.`);
+      }
+    }
+  }
+  return warnings;
+};
+if (!isTest) {
+  for (const warning of whatsappSettingWarnings()) { configLogger.warn(warning); }
+}
 
 // Log configuration on startup (non-sensitive info only)
 if (isDevelopment) {

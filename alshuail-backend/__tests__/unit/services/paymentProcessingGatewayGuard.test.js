@@ -9,6 +9,7 @@ jest.unstable_mockModule('../../../src/services/database.js', () => ({
 }));
 jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({
   sendPushNotification: jest.fn(),
+  createMemberNotification: jest.fn(),
 }));
 jest.unstable_mockModule('../../../src/utils/logger.js', () => ({
   log: { error: jest.fn(), info: jest.fn(), warn: jest.fn() },

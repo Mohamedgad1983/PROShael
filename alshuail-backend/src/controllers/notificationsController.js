@@ -255,13 +255,15 @@ export const createNotification = async (req, res) => {
       let idx = 1;
 
       for (const member of targetMembers) {
-        valuePlaceholders.push(`($${idx}, $${idx + 1}, $${idx + 2}, $${idx + 3}, $${idx + 4}, $${idx + 5}, $${idx + 6})`);
+        valuePlaceholders.push(`($${idx}, $${idx + 1}, $${idx + 2}, $${idx + 3}, $${idx + 4}, $${idx + 5}, $${idx + 6}, '{"whatsapp":"skip"}'::jsonb)`);
         insertParams.push(title, message, type, priority, target_audience, member.id, sentAt);
         idx += 7;
       }
 
       const { rows: newNotifications } = await query(
-        `INSERT INTO notifications (title, message, type, priority, target_audience, member_id, sent_at)
+        // Audience-wide fan-out stays in the app inbox only: WhatsApp to many
+        // members goes through an explicit campaign (paid Meta template).
+        `INSERT INTO notifications (title, message, type, priority, target_audience, member_id, sent_at, metadata)
          VALUES ${valuePlaceholders.join(', ')}
          RETURNING *`,
         insertParams

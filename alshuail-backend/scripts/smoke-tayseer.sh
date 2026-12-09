@@ -143,7 +143,11 @@ try {
   await refreshTayseerArrears();
   await refreshTayseerArrears();
   assert.equal((await pool.query('SELECT status FROM tayseer_requests')).rows[0].status, 'defaulted');
-  assert.equal((await pool.query('SELECT id FROM notifications')).rowCount, 1);
+  const noticeTypes = (await pool.query('SELECT notification_type FROM notifications ORDER BY created_at')).rows.map(row => row.notification_type);
+  console.log('tayseer notices:', noticeTypes.join(','));
+  assert.equal(noticeTypes.filter(type => type === 'tayseer_defaulted').length, 1);
+  await refreshTayseerArrears();
+  assert.equal((await pool.query("SELECT id FROM notifications WHERE notification_type = 'tayseer_defaulted'")).rowCount, 1);
   await assert.rejects(recordTayseerCollection({
     requestId: request.id, actor: { id: linkedStaff }, today: '2026-03-03', file: proof,
     body: { number: '1', amount: '1', reference: 'own', feeAmount: '0', paymentDate: '2026-03-03' },

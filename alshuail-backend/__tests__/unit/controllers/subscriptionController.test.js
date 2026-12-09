@@ -19,6 +19,11 @@ jest.unstable_mockModule('../../../src/services/database.js', () => ({
   getClient: mockGetClient
 }));
 
+const mockCreateMemberNotification = jest.fn(() => Promise.resolve({ success: true }));
+jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({
+  createMemberNotification: mockCreateMemberNotification
+}));
+
 jest.unstable_mockModule('../../../src/utils/logger.js', () => ({
   log: {
     info: jest.fn(),
@@ -333,8 +338,7 @@ describe('Subscription Controller Unit Tests', () => {
         .mockResolvedValueOnce({ rows: [{ id: 'payment-1' }] }) // insert payment
         .mockResolvedValueOnce({ rows: [] }) // update subscription
         .mockResolvedValueOnce({ rows: [] }) // update member balance
-        .mockResolvedValueOnce({ rows: [] }) // notification
-        .mockResolvedValueOnce({ rows: [] }); // COMMIT
+        .mockResolvedValue({ rows: [] }); // subscription sync + COMMIT
 
       const res = createMockResponse();
       await recordPayment(createMockRequest({
@@ -376,6 +380,40 @@ describe('Subscription Controller Unit Tests', () => {
         payment_id: 'payment-1',
         is_on_behalf: true
       }));
+      expect(mockClient.query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO notifications')))
+        .toBe(false);
+      expect(mockCreateMemberNotification).toHaveBeenCalledWith('member-2', expect.objectContaining({
+        title: 'تم استلام دفعة نيابة عنك',
+        body: 'تم تسجيل دفعة اشتراك بمبلغ 150 ر.س من الدافع نيابة عنك. شكراً لك!',
+        type: 'subscription_payment_confirmed',
+        relatedId: 'payment-1',
+        data: expect.objectContaining({ payment_id: 'payment-1', on_behalf: true })
+      }));
+    });
+
+    test('a failing member notification does not fail a committed payment', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ id: 'sub-1', member_id: 'member-1', current_balance: 0 }] })
+        .mockResolvedValueOnce({ rows: [{ user_id: null, full_name: 'محمد' }] });
+      mockClient.query
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ current_balance: '0' }] }) // member lock
+        .mockResolvedValueOnce({ rows: [{ id: 'payment-2' }] }) // insert payment
+        .mockResolvedValue({ rows: [] });
+      mockCreateMemberNotification.mockRejectedValueOnce(new Error('notify down'));
+
+      const res = createMockResponse();
+      await recordPayment(createMockRequest({
+        body: { member_id: 'member-1', amount: 50, months: 1, payment_method: 'cash' }
+      }), res);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(res.status).not.toHaveBeenCalled();
+      expect(mockCreateMemberNotification).toHaveBeenCalledWith('member-1', expect.objectContaining({
+        title: 'تم استلام دفعتك',
+        body: 'تم تسجيل دفعة اشتراك بمبلغ 50 ر.س. شكراً لك!'
+      }));
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, payment_id: 'payment-2' }));
     });
 
     test('rejects a payment that would exceed the 3,000 SAR cap', async () => {

@@ -13,6 +13,19 @@ import {
     sendPushNotification
 } from '../services/notificationService.js';
 import { log } from '../utils/logger.js';
+import { broadcastToMembersSafely, campaignIdFor, shortSummary } from '../services/memberBroadcastService.js';
+
+// Member broadcasts only for initiatives members can see; marriage-support
+// initiatives are tied to a private request and are never broadcast.
+const broadcastBlockedReason = (initiative) => {
+    if (initiative?.status !== 'active') {
+        return { error: 'Only active initiatives can be broadcast', errorAr: 'لا يمكن إرسال إشعار إلا لمبادرة نشطة' };
+    }
+    if (initiative?.type === 'marriage_support') {
+        return { error: 'Marriage support initiatives are not broadcast', errorAr: 'لا يمكن إرسال إشعار عام لمبادرة دعم زواج' };
+    }
+    return null;
+};
 import {
     INITIATIVE_ADMIN_ROLES,
     INITIATIVE_STATUSES,
@@ -1098,6 +1111,10 @@ router.post('/:id/notify-non-contributors', authenticateToken, adminOnly, initia
                 errorAr: 'المبادرة غير موجودة'
             });
         }
+        const blocked = broadcastBlockedReason(initiative);
+        if (blocked) {
+            return res.status(400).json(blocked);
+        }
 
         // Get non-contributors using the same logic
         const [membersResult, donationsResult] = await Promise.all([
@@ -1126,6 +1143,32 @@ router.post('/:id/notify-non-contributors', authenticateToken, adminOnly, initia
                 errorAr: 'جميع الأعضاء النشطين قد ساهموا بالفعل'
             });
         }
+
+        const initiativeTitle = initiative.title_ar || initiative.title || 'مبادرة';
+        const reminderDay = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).format(new Date());
+        const reminderKey = `initiative-reminder:${initiative.id}:${reminderDay}`;
+        const reminderMessage = `تذكير بالمساهمة في مبادرة "${initiativeTitle}". ساهم الآن من تطبيق الصندوق.`;
+        const broadcast = await broadcastToMembersSafely({
+            keyPrefix: reminderKey,
+            title: `تذكير: ${initiativeTitle}`,
+            message: reminderMessage,
+            summary: reminderMessage,
+            type: 'initiative',
+            notificationType: 'initiative_reminder',
+            eventType: 'initiative_announcement',
+            priority: 'high',
+            relatedId: initiative.id,
+            relatedType: 'initiative',
+            actionUrl: `/initiatives/${initiative.id}`,
+            icon: '🔔',
+            metadata: { initiative_id: initiative.id, broadcast: true, reminder_day: reminderDay },
+            memberIds: nonContributors.map(m => m.id),
+            sendWhatsApp: req.body?.send_whatsapp === true,
+            campaignId: campaignIdFor(null, reminderKey),
+            createdBy: req.adminUser.id
+        }, { requesterRole: req.adminUser.role });
 
         // Create ONE notification for admin to track this targeted broadcast
         await query(
@@ -1160,6 +1203,12 @@ router.post('/:id/notify-non-contributors', authenticateToken, adminOnly, initia
         res.json({
             message: `تم إرسال تذكير إلى ${nonContributors.length} عضو غير مساهم بنجاح`,
             recipient_count: nonContributors.length,
+            inbox_created: broadcast.inbox_created,
+            inbox_skipped_reason: broadcast.inbox_skipped_reason,
+            whatsapp_requested: broadcast.whatsapp_requested,
+            whatsapp_queued: broadcast.whatsapp_queued,
+            whatsapp_failed: broadcast.whatsapp_failed,
+            whatsapp_skipped_reason: broadcast.whatsapp_skipped_reason,
             contributionRate: allMembers.length > 0
                 ? ((donorIds.size / allMembers.length) * 100).toFixed(2)
                 : '0.00'
@@ -1193,6 +1242,10 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, initiativeId
                 errorAr: 'المبادرة غير موجودة'
             });
         }
+        const blocked = broadcastBlockedReason(initiative);
+        if (blocked) {
+            return res.status(400).json(blocked);
+        }
 
         // Get all active members
         const membersResult = await query(
@@ -1211,8 +1264,28 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, initiativeId
             });
         }
 
-        // Create ONE notification for admin to track this broadcast
-        // (Following exact news.js pattern)
+        const initiativeTitle = initiative.title_ar || initiative.title || 'مبادرة جديدة';
+        const initiativeSummary = initiative.description_ar || initiative.description || initiative.description_en || '';
+        const broadcast = await broadcastToMembersSafely({
+            keyPrefix: `initiative:${initiative.id}`,
+            title: initiativeTitle,
+            message: shortSummary(initiativeSummary, 500) || 'مبادرة جديدة من صندوق العائلة، اطلع على تفاصيلها في التطبيق.',
+            summary: initiativeSummary,
+            type: 'initiative',
+            notificationType: 'initiative_announcement',
+            eventType: 'initiative_announcement',
+            priority: 'normal',
+            relatedId: initiative.id,
+            relatedType: 'initiative',
+            actionUrl: `/initiatives/${initiative.id}`,
+            icon: '📢',
+            metadata: { initiative_id: initiative.id, broadcast: true },
+            sendWhatsApp: req.body?.send_whatsapp === true,
+            campaignId: campaignIdFor(initiative.id, `initiative:${initiative.id}`),
+            createdBy: req.adminUser.id
+        }, { requesterRole: req.adminUser.role });
+
+        // Create ONE notification for admin to track this broadcast (no member_id, so no WhatsApp)
         await query(
             `INSERT INTO notifications
              (user_id, type, priority, title, title_ar, message, message_ar,
@@ -1241,12 +1314,15 @@ router.post('/:id/push-notification', authenticateToken, adminOnly, initiativeId
 
         log.info('[Push Notification] Admin notification created successfully');
 
-        // In a real implementation, you would send push notifications via FCM/OneSignal here
-        // For now, we're just tracking the broadcast in the admin notifications
-
         res.json({
             message: `تم إرسال الإشعار إلى ${members.length} عضو بنجاح`,
-            recipient_count: members.length
+            recipient_count: members.length,
+            inbox_created: broadcast.inbox_created,
+            inbox_skipped_reason: broadcast.inbox_skipped_reason,
+            whatsapp_requested: broadcast.whatsapp_requested,
+            whatsapp_queued: broadcast.whatsapp_queued,
+            whatsapp_failed: broadcast.whatsapp_failed,
+            whatsapp_skipped_reason: broadcast.whatsapp_skipped_reason
         });
     } catch (error) {
         log.error('Push notification error', { error: error.message });

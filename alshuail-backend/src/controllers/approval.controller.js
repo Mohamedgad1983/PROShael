@@ -2,6 +2,43 @@
 import { query } from '../services/database.js';
 import { logAdminAction, ACTIONS, RESOURCE_TYPES } from '../utils/audit-logger.js';
 import { log } from '../utils/logger.js';
+import { createMemberNotification } from '../services/notificationService.js';
+import { enqueueWhatsApp, whatsappQueueEnabled } from '../services/whatsappQueueService.js';
+
+// Best-effort member notices after the status change is saved; never fail the request.
+async function notifyRegistrationApproved(member) {
+  try {
+    await createMemberNotification(member.id, {
+      title: 'تم قبول عضويتك',
+      body: 'تمت الموافقة على طلب تسجيلك في صندوق عائلة شعيل. يمكنك الآن الدخول إلى التطبيق.',
+      type: 'member_registration_approved',
+      priority: 'high',
+      relatedId: member.id,
+      relatedType: 'member',
+      actionUrl: '/dashboard',
+    });
+  } catch (error) {
+    log.warn('Registration approval notice failed', { memberId: member.id, code: error.code || 'NOTIFY_FAILED' });
+  }
+}
+
+// A rejected member is inactive, so the member-linked queue path would skip it;
+// queue a phone-addressed message instead (idempotent per member).
+async function notifyRegistrationRejected(member, reason) {
+  try {
+    const phone = member.whatsapp_number || member.phone;
+    if (!phone || !whatsappQueueEnabled()) { return; }
+    const details = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    await enqueueWhatsApp({
+      phone,
+      body: `لم تتم الموافقة على طلب التسجيل\nنعتذر، لم تتم الموافقة على طلب تسجيلك في صندوق عائلة شعيل.${details ? ` السبب: ${details}` : ''}`,
+      eventType: 'member_registration_rejected',
+      idempotencyKey: `registration-rejected:${member.id}`,
+    });
+  } catch (error) {
+    log.warn('Registration rejection notice failed', { memberId: member.id, code: error.code || 'NOTIFY_FAILED' });
+  }
+}
 
 
 /**
@@ -120,7 +157,7 @@ export const approveMember = async (req, res) => {
       userAgent: req.get('user-agent')
     });
 
-    // Feature: WhatsApp notification on approval - deferred to notification system integration
+    void notifyRegistrationApproved(member);
 
     res.json({
       success: true,
@@ -199,7 +236,7 @@ export const rejectMember = async (req, res) => {
       userAgent: req.get('user-agent')
     });
 
-    // Feature: WhatsApp notification on rejection - deferred to notification system integration
+    void notifyRegistrationRejected(member, reason);
 
     res.json({
       success: true,

@@ -177,7 +177,32 @@ export function reviewFamilyAddition(id,actorId,input) {
     const result=(await client.query(`UPDATE family_tree_addition_requests SET status=$2,reviewed_by=$3,reviewed_at=NOW(),review_note=$4,
       reviewed_name_parts=$5::jsonb,approved_person_id=$6,approved_member_id=$7,anchor_member_id=$8,anchor_role=$9,updated_at=NOW() WHERE id=$1 RETURNING *`,[id,status,actorId,note,JSON.stringify(parts),target.personId,target.memberId,target.anchorId,target.anchorRole])).rows[0];
     await client.query(`INSERT INTO family_tree_addition_history(request_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)`,[id,actorId,status,JSON.stringify({...target,name_parts:parts,note})]);return result;
-  });
+  }).then(result=>{ void notifyFamilyAdditionReviewed(result); return result; });
+}
+const RELATION_LABELS={lineage:'تسلسل النسب',son:'إضافة ابن',daughter:'إضافة ابنة',wife:'إضافة زوجة'};
+// Runs only after the review commits; a notification failure never undoes the review.
+export async function notifyFamilyAdditionReviewed(row) {
+  try {
+    if(!row?.requester_member_id || !['approved','rejected'].includes(row.status)) { return; }
+    const { createMemberNotification } = await import('./notificationService.js');
+    const label=RELATION_LABELS[row.relation_type]||'إضافة إلى شجرة العائلة';
+    const approved=row.status==='approved';
+    const reason=String(row.review_note||'').replace(/\s+/g,' ').trim().slice(0,300);
+    await createMemberNotification(row.requester_member_id,{
+      title: approved?`تم اعتماد طلب ${label}`:`لم يتم اعتماد طلب ${label}`,
+      body: approved
+        ? `تمت الموافقة على طلبك (${row.full_name||label}) وتحديث شجرة العائلة.`
+        : `نعتذر، لم تتم الموافقة على طلبك (${row.full_name||label}).${reason?` السبب: ${reason}`:''}`,
+      type:'family_tree_addition_reviewed',
+      priority:'normal',
+      relatedId:row.id,
+      relatedType:'family_tree_addition_request',
+      actionUrl:'/family-tree',
+      data:{status:row.status,relation_type:row.relation_type},
+    });
+  } catch {
+    // Best-effort notice; the committed review stands on its own.
+  }
 }
 export async function getMyApprovedFamily(actorId) {
   requireId(actorId);

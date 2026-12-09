@@ -2,16 +2,27 @@ import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
 import { getClient, query } from '../services/database.js';
-import { enqueueWhatsApp, validateWhatsAppSettings, whatsappQueueEnabled } from '../services/whatsappQueueService.js';
+import { WHATSAPP_CAMPAIGN_ROLES, enqueueWhatsApp, validateWhatsAppSettings, whatsappQueueEnabled } from '../services/whatsappQueueService.js';
 import * as waslatech from '../services/waslatechService.js';
+import * as hrwhats from '../services/hrwhatsService.js';
 
 const router = express.Router();
-router.use(authenticateToken, requireRole(['super_admin', 'financial_manager']));
+router.use(authenticateToken, requireRole([...WHATSAPP_CAMPAIGN_ROLES]));
 const handle = (fn) => async (req,res) => {
   try { await fn(req,res); }
   catch (error) { res.status(error.statusCode || 503).json({ success:false, message:error.statusCode === 400 ? error.message : 'تعذر تشغيل خدمة رسائل واتساب. تحقق من تهيئة الخدمة.' }); }
 };
 const invalid = (message) => Object.assign(new Error(message), { statusCode:400 });
+// Campaign jobs always use the MARKETING announcement template under HRwhats
+// (the worker passes campaign_id), whatever type is chosen here.
+const CAMPAIGN_EVENT_TYPES = Object.freeze(['payment_reminder','payment_receipt','event_invitation','diya_update',
+  'general_announcement','news_announcement','initiative_announcement']);
+// Which provider the worker will use and whether it can send now (never exposes credentials).
+async function providerSnapshot() {
+  if (hrwhats.isSelected()) { return { name:'hrwhats', state: await hrwhats.getDeliveryState() }; }
+  if (waslatech.isSelected()) { return { name:'waslatech', state: { provider:'waslatech', ...(await waslatech.getDeliveryState()) } }; }
+  return { name:'ultramsg', state:null };
+}
 router.get('/', handle(async (_req,res) => {
   const settings = (await query('SELECT * FROM whatsapp_delivery_settings WHERE id=true')).rows[0];
   const counts = (await query('SELECT status,COUNT(*)::int AS count FROM whatsapp_delivery_queue GROUP BY status')).rows;
@@ -20,8 +31,8 @@ router.get('/', handle(async (_req,res) => {
     COUNT(*) FILTER(WHERE status='pending')::int AS pending,
     COUNT(*) FILTER(WHERE status IN ('failed','unknown'))::int AS failed
     FROM whatsapp_delivery_queue WHERE campaign_id IS NOT NULL GROUP BY campaign_id ORDER BY MIN(created_at) DESC LIMIT 20`)).rows;
-  const provider = waslatech.isSelected() ? await waslatech.getDeliveryState() : null;
-  res.json({success:true,data:{settings,counts,campaigns,provider,worker_enabled:whatsappQueueEnabled()}});
+  const { name: providerName, state: provider } = await providerSnapshot();
+  res.json({success:true,data:{settings,counts,campaigns,provider,provider_name:providerName,worker_enabled:whatsappQueueEnabled()}});
 }));
 router.get('/members', handle(async (_req,res) => {
   const {rows} = await query("SELECT id,COALESCE(NULLIF(full_name_ar,''),NULLIF(full_name,''),full_name_en,'عضو') AS name FROM members WHERE COALESCE(is_active,true)=true ORDER BY name LIMIT 1000");
@@ -35,7 +46,7 @@ router.put('/settings', handle(async (req,res) => {
 }));
 router.post('/campaigns', handle(async (req,res) => {
   const { body, event_type: eventType, member_ids: memberIds, all_members: allMembers, scheduled_at: scheduledAt, request_id: requestId } = req.body || {};
-  if (!['payment_reminder','payment_receipt','event_invitation','diya_update','general_announcement'].includes(eventType)
+  if (!CAMPAIGN_EVENT_TYPES.includes(eventType)
       || typeof body !== 'string' || !body.trim() || body.length>4096
       || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(requestId || '')
       || (allMembers !== true && (!Array.isArray(memberIds) || memberIds.length === 0 || memberIds.length > 1000

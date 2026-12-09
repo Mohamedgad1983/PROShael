@@ -4,7 +4,9 @@
  *
  * Status: PRODUCTION READY with latest Context7 patterns
  * Features:
- * - WhatsApp notifications via UltraMsg with Twilio compatibility fallback
+ * - WhatsApp notifications via the provider chosen by WHATSAPP_NOTIFICATION_PROVIDER:
+ *   hrwhats (Meta-approved templates, see src/config/whatsappTemplates.js),
+ *   waslatech, or UltraMsg with Twilio compatibility fallback when unset
  * - Push notifications via Firebase Cloud Messaging (FCM v1 API)
  * - Multi-channel delivery with fallback
  * - User preference management
@@ -17,6 +19,7 @@ import * as firebaseService from './firebaseService.js';
 import * as ultramsgService from './ultramsgService.js';
 import * as twilioService from './twilioService.js';
 import * as waslatechService from './waslatechService.js';
+import * as hrwhatsService from './hrwhatsService.js';
 import { query } from './database.js';
 const whatsappQueueEnabled = () => process.env.WHATSAPP_QUEUE_ENABLED === 'true';
 
@@ -54,13 +57,22 @@ export const DeliveryChannel = {
 export async function sendWhatsAppNotification(phoneNumber, message, options = {}) {
   if (whatsappQueueEnabled()) {
     const { enqueueWhatsApp } = await import('./whatsappQueueService.js');
-    return enqueueWhatsApp({ phone: phoneNumber, body: message, idempotencyKey: options.idempotencyKey });
+    // Default to the transactional template; callers pass eventType for anything else.
+    return enqueueWhatsApp({
+      phone: phoneNumber, body: message, idempotencyKey: options.idempotencyKey,
+      eventType: options.eventType || 'payment_receipt',
+    });
   }
   return deliverWhatsAppNotification(phoneNumber, message, options);
 }
 
 // Immediate transport; reserved for the queue worker and time-sensitive OTP.
+// options.eventType selects the HRwhats template (queue jobs pass job.event_type).
 export async function deliverWhatsAppNotification(phoneNumber, message, options = {}) {
+  if (hrwhatsService.isSelected()) {
+    const result = await hrwhatsService.sendWhatsAppMessage(phoneNumber, message, { ...options, eventType: options.eventType });
+    return { ...result, channel: DeliveryChannel.WHATSAPP, timestamp: new Date().toISOString() };
+  }
   if (waslatechService.isSelected()) {
     const result = await waslatechService.sendWhatsAppMessage(phoneNumber, message, options);
     return { ...result, channel: DeliveryChannel.WHATSAPP, timestamp: new Date().toISOString() };

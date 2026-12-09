@@ -30,6 +30,7 @@ import { log } from '../utils/logger.js';
 import { allocateSequence } from './sequenceGenerator.js';
 import { recordStatusChange } from './statusHistoryService.js';
 import { createMemberNotification } from './notificationService.js';
+import { alertStaff, FINANCE_REVIEWER_ROLES } from './staffAlertService.js';
 import {
   DEFAULT_FINANCING_TIERS,
   normalizeFinancingTiers,
@@ -165,6 +166,45 @@ export async function dispatchStatusNotification(loan, toStatus) {
       toStatus,
     });
   }
+}
+
+/**
+ * After a new request commits: confirm receipt to the member (inbox + push,
+ * WhatsApp through the queue trigger) and alert finance reviewers on
+ * WhatsApp. Fire-and-forget; never affects the created request.
+ */
+function notifyLoanSubmitted(loan) {
+  const sequence = loan.sequence_number || '';
+  Promise.resolve().then(() => createMemberNotification(loan.member_id, {
+    title: 'تم استلام طلب تمويل السلع',
+    body: `تم استلام طلب تمويل السلع رقم ${sequence} وسيتم إشعارك عند مراجعته من الصندوق.`,
+    type: 'family_financing_status_update',
+    relatedId: loan.id,
+    relatedType: 'family_financing',
+    actionUrl: '/requests',
+    data: {
+      loan_id: String(loan.id),
+      sequence_number: String(sequence),
+      status: String(loan.status || LOAN_STATUS.SUBMITTED),
+    },
+  })).catch((err) => {
+    log.warn('[loanService] submission notification failed (non-fatal)', { error: err.message, loanId: loan.id });
+  });
+  const total = Number(loan.total_repayment_amount ?? loan.loan_amount);
+  alertStaff({
+    roles: FINANCE_REVIEWER_ROLES,
+    title: 'طلب تمويل سلع جديد بانتظار المراجعة',
+    body: [
+      `رقم الطلب: ${sequence}`,
+      loan.applicant_name ? `مقدم الطلب: ${loan.applicant_name}` : null,
+      Number.isFinite(total) ? `إجمالي التمويل: ${total} ريال` : null,
+    ].filter(Boolean).join(' - '),
+    eventType: 'family_financing_review',
+    relatedId: loan.id,
+    relatedType: 'family_financing',
+    idempotencyKey: `family_financing:${loan.id}:submitted`,
+    excludeMemberIds: [loan.member_id],
+  });
 }
 
 // ─── settings ─────────────────────────────────────────────────────────────────
@@ -620,6 +660,7 @@ export async function createLoanRequest({ memberId, payload, documents = [] }) {
     });
 
     await client.query('COMMIT');
+    notifyLoanSubmitted(created);
     return created;
   } catch (err) {
     await client.query('ROLLBACK');

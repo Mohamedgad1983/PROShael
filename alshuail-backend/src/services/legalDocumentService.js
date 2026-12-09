@@ -1078,6 +1078,7 @@ export async function finalizeAcceptedDocument({
     }
     await client.query('COMMIT');
     committed = true;
+    void notifyLegalDocumentCompleted(updated.rows[0], snapshot.participants);
     return { instance: updated.rows[0], finalized: true, already_completed: false };
   } catch (error) {
     if (!committed) {
@@ -1087,6 +1088,36 @@ export async function finalizeAcceptedDocument({
     throw error;
   } finally {
     client.release();
+  }
+}
+
+// Tell every participant the signed final document is ready. Runs only after
+// the finalization commit and never throws into the signing flow.
+export async function notifyLegalDocumentCompleted(instance, participants = []) {
+  try {
+    const memberIds = [...new Set((participants || []).map((p) => p?.member_id).filter(Boolean).map(String))];
+    if (!instance?.id || memberIds.length === 0) { return { notified: 0 }; }
+    const { createMemberNotification } = await import('./notificationService.js');
+    const title = String(instance.template_title_ar || 'المستند').trim() || 'المستند';
+    let notified = 0;
+    for (const memberId of memberIds) {
+      try {
+        await createMemberNotification(memberId, {
+          title: 'اكتمل توقيع المستند',
+          body: `اكتمل توقيع جميع الأطراف على "${title}" رقم ${instance.document_number}. النسخة النهائية جاهزة للاطلاع والتنزيل.`,
+          type: 'legal_document_completed',
+          priority: 'normal',
+          relatedId: instance.id,
+          relatedType: 'legal_document',
+          actionUrl: `/legal-documents/${instance.id}`,
+          data: { instance_id: instance.id },
+        });
+        notified++;
+      } catch { /* best-effort per participant */ }
+    }
+    return { notified };
+  } catch {
+    return { notified: 0 };
   }
 }
 

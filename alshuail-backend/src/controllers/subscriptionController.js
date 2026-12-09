@@ -18,6 +18,7 @@ import { subscriptionSinceAddition, syncSubscriptionSinceAddition } from '../ser
 
 import { query, getClient } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { createMemberNotification } from '../services/notificationService.js';
 import {
   SUBSCRIPTION_POLICY,
   clampSubscriptionBalance,
@@ -721,26 +722,6 @@ export const recordPayment = async (req, res) => {
         [new_balance, SUBSCRIPTION_POLICY.MAX_BALANCE, actualBeneficiaryId]
       );
 
-      // 4. Create notification for beneficiary
-      if (beneficiaryMember?.user_id) {
-        const notificationMessage = isOnBehalf && payerMember
-          ? `تم تسجيل دفعة بمبلغ ${numericAmount} ريال من ${payerMember.full_name} نيابة عنك. شكراً لك!`
-          : `تم تسجيل دفعة بمبلغ ${numericAmount} ريال. شكراً لك!`;
-
-        await client.query(
-          `INSERT INTO notifications (user_id, title, message, type, priority, read)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [
-            beneficiaryMember.user_id,
-            isOnBehalf ? 'تم استلام دفعة نيابة عنك' : 'تم استلام دفعتك',
-            notificationMessage,
-            'payment_confirmation',
-            'high',
-            false
-          ]
-        );
-      }
-
       await syncSubscriptionSinceAddition((text, params) => client.query(text, params), actualBeneficiaryId);
       await client.query('COMMIT');
     } catch (e) {
@@ -749,6 +730,29 @@ export const recordPayment = async (req, res) => {
     } finally {
       client.release();
     }
+
+    // 4. Notify the beneficiary member after COMMIT (inbox + push; the
+    // notifications trigger queues WhatsApp). payment_id in metadata gives
+    // the queue key payment:<id>:<member>, the same key the payments receipt
+    // trigger uses for the payer, so a self-payment gets one WhatsApp only
+    // while an on-behalf beneficiary gets their own message.
+    const amountLabel = `${numericAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
+    createMemberNotification(actualBeneficiaryId, {
+      title: isOnBehalf ? 'تم استلام دفعة نيابة عنك' : 'تم استلام دفعتك',
+      body: isOnBehalf && payerMember?.full_name
+        ? `تم تسجيل دفعة اشتراك بمبلغ ${amountLabel} من ${payerMember.full_name} نيابة عنك. شكراً لك!`
+        : `تم تسجيل دفعة اشتراك بمبلغ ${amountLabel}. شكراً لك!`,
+      type: 'subscription_payment_confirmed',
+      priority: 'high',
+      relatedId: payment.id,
+      relatedType: 'payment',
+      data: { payment_id: payment.id, on_behalf: isOnBehalf, new_balance }
+    }).catch((notifyError) => {
+      log.warn('Subscription payment notification failed (non-blocking)', {
+        paymentId: payment.id,
+        error: notifyError.message
+      });
+    });
 
     res.json({
       success: true,
