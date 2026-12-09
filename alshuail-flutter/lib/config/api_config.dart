@@ -10,10 +10,10 @@ class ApiConfig {
   static const String endpoints = '''
 
   === Authentication (OTP) ===
-  POST /otp/send              - Send OTP via WhatsApp
+  POST /otp/send              - Send OTP via SMS
   POST /otp/verify            - Verify OTP and login
   POST /otp/resend            - Resend OTP
-  GET  /otp/status            - Check WhatsApp service status
+  GET  /otp/status            - Check SMS service status
   POST /auth/verify           - Verify current token
   POST /auth/logout           - Logout
 

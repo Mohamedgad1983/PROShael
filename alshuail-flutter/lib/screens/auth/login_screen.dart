@@ -516,7 +516,7 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 4),
         
         Text(
-          'أدخل رقم هاتفك للتسجيل عبر WhatsApp',
+          'أدخل رقم هاتفك للتسجيل عبر الرسائل النصية',
           style: GoogleFonts.cairo(
             fontSize: 13,
             color: AppTheme.textSecondary,
@@ -739,7 +739,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
         const SizedBox(height: 16),
 
-        // WhatsApp info
+        // SMS info
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -753,7 +753,7 @@ class _LoginScreenState extends State<LoginScreen> {
               Icon(LucideIcons.messageCircle, size: 16, color: Colors.green.shade700),
               const SizedBox(width: 8),
               Text(
-                'سيتم إرسال رمز التحقق عبر WhatsApp',
+                'سيتم إرسال رمز التحقق عبر الرسائل النصية',
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   color: Colors.green.shade700,

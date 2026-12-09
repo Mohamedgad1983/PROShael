@@ -246,7 +246,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                         children: [
                           const SizedBox(height: 20),
                           
-                          // WhatsApp Icon
+                          // SMS Icon
                           Container(
                             width: 100,
                             height: 100,
@@ -273,7 +273,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                           const SizedBox(height: 12),
                           
                           Text(
-                            'تم إرسال رمز مكون من 6 أرقام إلى رقمك عبر واتساب',
+                            'تم إرسال رمز مكون من 6 أرقام إلى رقمك عبر الرسائل النصية',
                             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               color: AppTheme.textSecondary,
                             ),
@@ -484,7 +484,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Text(
-                                    'تأكد من فتح تطبيق واتساب لاستلام رمز التحقق',
+                                    'راجع الرسائل النصية على هاتفك لاستلام رمز التحقق',
                                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                       color: AppTheme.infoColor,
                                     ),

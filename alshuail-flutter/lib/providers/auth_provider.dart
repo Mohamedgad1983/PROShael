@@ -34,7 +34,11 @@ class AuthProvider extends ChangeNotifier {
   String get userPhone => _user?['phone'] ?? '';
   String get membershipId => _user?['membership_id'] ?? _user?['membershipNumber'] ?? '';
   String get branchName => _user?['branch_name'] ?? _user?['branchName'] ?? '';
-  double get balance => (_user?['balance'] ?? _user?['current_balance'] ?? 0).toDouble();
+  double get balance {
+    final raw = _user?['current_balance'] ?? _user?['balance'] ?? 0;
+    final parsed = raw is num ? raw.toDouble() : double.tryParse(raw.toString()) ?? 0;
+    return parsed > 3000 ? 3000 : parsed;
+  }
   String get userId => _user?['id'] ?? _user?['member_id'] ?? '';
   
   AuthProvider() {
