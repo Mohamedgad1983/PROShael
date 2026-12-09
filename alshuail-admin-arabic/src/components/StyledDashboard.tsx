@@ -45,6 +45,7 @@ import NewsManagement from '../pages/admin/NewsManagement';
 // @ts-ignore
 import InitiativesManagementNew from '../pages/admin/InitiativesManagement';
 import LoanRequestsList from '../pages/admin/LoanRequestsList';
+import TayseerIntake from '../pages/admin/TayseerIntake';
 import MarriageSupportList from '../pages/admin/MarriageSupportList';
 // @ts-ignore
 import SubscriptionDashboard from '../pages/admin/SubscriptionDashboard';
@@ -868,6 +869,9 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
     { id: 'payment-approvals', label: '✅ موافقات الدفعات', icon: BanknotesIcon },
     { id: 'bank-transfers', label: '🏦 طلبات التحويل', icon: BanknotesIcon },
     { id: 'expenses', label: '💰 المصروفات', icon: BanknotesIcon },
+    ...(process.env.REACT_APP_TAYSEER_INTAKE_ENABLED === 'true'
+      ? [{ id: 'tayseer', label: 'برنامج تيسير', icon: BanknotesIcon }]
+      : []),
     { id: 'loan-requests', label: '💳 التمويل العائلي', icon: BanknotesIcon },
     { id: 'marriage-support', label: '💍 دعم الزواج', icon: BanknotesIcon },
     { id: 'initiatives', label: 'المبادرات', icon: LightBulbIcon },
@@ -1758,6 +1762,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
                 {/* Family financing requests — same component serves
                     fund staff + brouj_partner; service picks the right URL. */}
                 {activeSection === 'loan-requests' && <LoanRequestsList />}
+                {activeSection === 'tayseer' && <TayseerIntake />}
 
                 {/* Marriage support (دعم الزواج) — committee chair + chairman workflow */}
                 {activeSection === 'marriage-support' && <MarriageSupportList />}

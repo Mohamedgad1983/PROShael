@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CreditCard, Users, Heart, BadgeCheck, Bell, RefreshCw, Calendar } from 'lucide-react'
+import { CreditCard, Users, Heart, BadgeCheck, Bell, RefreshCw, Calendar, ShoppingBag } from 'lucide-react'
 import { useAuth } from '../App'
 import { useDataCache } from '../contexts/DataCacheContext'
 import BottomNav from '../components/BottomNav'
@@ -138,6 +138,9 @@ const Dashboard = () => {
   }, [])
 
   const quickActions = [
+    ...(import.meta.env.VITE_TAYSEER_INTAKE_ENABLED === 'true'
+      ? [{ icon: ShoppingBag, label: 'برنامج تيسير', path: '/tayseer', color: 'bg-emerald-100 text-emerald-900' }]
+      : []),
     { icon: CreditCard, label: 'الاشتراكات', path: '/payments', color: 'from-primary-500 to-purple-500' },
     { icon: Users, label: 'شجرة العائلة', path: '/family-tree', color: 'from-primary-500 to-purple-500' },
     { icon: Calendar, label: 'المناسبات', path: '/events', color: 'from-primary-500 to-purple-500' },

@@ -5,6 +5,7 @@ import logo from './assets/logo.svg';
 import AppleRegistrationForm from './components/Members/AppleRegistrationForm';
 import MemberRegistration from './components/Members/MemberRegistration';
 import PremiumRegistration from './components/Registration/PremiumRegistration';
+import TayseerIntake from './pages/admin/TayseerIntake';
 import StyledDashboard from './components/StyledDashboard';
 import { AuthProvider } from './contexts/AuthContext';
 import { RoleProvider } from './contexts/RoleContext';
@@ -307,6 +308,8 @@ const App: React.FC = () => {
 
               {/* Initiative Report - Keep separate route for detail page */}
               <Route path="/admin/initiatives/:id/report" element={<AdminRoute><InitiativeReport /></AdminRoute>} />
+
+              <Route path="/admin/tayseer" element={<AdminRoute><TayseerIntake /></AdminRoute>} />
 
               {/* Admin routes - StyledDashboard with sidebar handles all /admin/* routes */}
               {/* This includes: /admin/dashboard, /admin/news, /admin/initiatives, /admin/subscriptions, /admin/diyas, etc. */}
