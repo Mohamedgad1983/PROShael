@@ -91,34 +91,18 @@ jobs:
 
       - name: Database Schema Validation
         env:
+          NODE_ENV: test
           DATABASE_URL: postgresql://test_user:test_password@localhost:5432/alshuail_test
           JWT_SECRET: test_jwt_secret_for_ci_cd_pipeline_validation
           CSRF_SECRET: test_csrf_secret_for_ci_cd_pipeline_validation
         run: |
           echo "Validating database schema and migrations..."
-          # Create basic tables for testing
-          psql $DATABASE_URL -c "
-            CREATE TABLE IF NOT EXISTS members (
-              id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-              full_name VARCHAR(255) NOT NULL,
-              phone VARCHAR(20),
-              whatsapp VARCHAR(20),
-              membership_number VARCHAR(50),
-              created_at TIMESTAMP DEFAULT NOW()
-            );
-            CREATE TABLE IF NOT EXISTS users (
-              id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-              username VARCHAR(100) UNIQUE NOT NULL,
-              email VARCHAR(255) UNIQUE NOT NULL,
-              password_hash VARCHAR(255) NOT NULL,
-              role VARCHAR(50) DEFAULT 'member',
-              created_at TIMESTAMP DEFAULT NOW()
-            );
-          "
+          npm run db:test:setup
           echo "Database schema validation completed"
 
       - name: API Health Check Tests
         env:
+          NODE_ENV: test
           DATABASE_URL: postgresql://test_user:test_password@localhost:5432/alshuail_test
           JWT_SECRET: test_jwt_secret_for_ci_cd_pipeline_validation
           CSRF_SECRET: test_csrf_secret_for_ci_cd_pipeline_validation
@@ -127,21 +111,23 @@ jobs:
           echo "Starting API health check tests..."
           node server.js &
           SERVER_PID=$!
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
-          sleep 10
-
+          node scripts/wait-for-health.mjs http://127.0.0.1:3001/api/health 30000
           curl -f http://localhost:3001/api/health
           curl -f http://localhost:3001/api/test
 
-          kill $SERVER_PID
-
-      - name: Run Unit Tests
+      - name: Run Unit, Integration, Security, and End-to-End Tests
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://test_user:test_password@localhost:5432/alshuail_test
           JWT_SECRET: test_jwt_secret_for_ci_cd_pipeline_validation
           CSRF_SECRET: test_csrf_secret_for_ci_cd_pipeline_validation
-        run: npm test
+        run: npm run test:quality
 
       - name: Islamic Calendar Validation
         run: |
@@ -238,10 +224,7 @@ jobs:
           DATABASE_URL: postgresql://integration_user:integration_password@localhost:5432/alshuail_integration
         run: |
           echo "Setting up integration database schema..."
-          # Run database migrations or schema setup
-          if [ -f "setupDatabase.sql" ]; then
-            psql $DATABASE_URL -f setupDatabase.sql
-          fi
+          npm run db:test:setup
 
       - name: Run Integration Tests
         env:
@@ -252,14 +235,18 @@ jobs:
           PORT: 3001
         run: |
           echo "Running integration tests..."
+          npm run test:integration -- --runInBand
           node server.js &
           SERVER_PID=$!
-          sleep 15
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
+          node scripts/wait-for-health.mjs http://127.0.0.1:3001/api/health 30000
           curl -f http://localhost:3001/api/health
           curl -f http://localhost:3001/api/test
-
-          kill $SERVER_PID
 
   deployment-readiness:
     name: VPS Deployment Readiness
