@@ -289,10 +289,10 @@ const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div style={containerStyle}>
+    <div className="admin-settings" style={containerStyle}>
       {/* Header */}
-      <div style={headerStyle}>
-        <div style={titleStyle}>
+      <div className="admin-module-heading" style={headerStyle}>
+        <div className="admin-settings-title" style={titleStyle}>
           <CogIcon style={{ width: '40px', height: '40px' }} />
           <span>إعدادات النظام</span>
         </div>
@@ -302,9 +302,9 @@ const SettingsPage: React.FC = () => {
       </div>
 
       {/* Main Content */}
-      <div style={mainContentStyle}>
+      <div className="admin-settings-layout" style={mainContentStyle}>
         {/* Sidebar */}
-        <div style={sidebarStyle}>
+        <div className="admin-settings-nav" style={sidebarStyle}>
           <div style={sectionTitleStyle}>إعدادات النظام</div>
 
           {availableTabs.map(tab => {
@@ -312,6 +312,7 @@ const SettingsPage: React.FC = () => {
             return (
               <button
                 key={tab.id}
+                aria-pressed={activeTab === tab.id}
                 style={tabButtonStyle(activeTab === tab.id)}
                 onClick={() => setActiveTab(tab.id)}
                 onMouseEnter={(e) => {

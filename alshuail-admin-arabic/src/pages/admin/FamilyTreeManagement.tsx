@@ -5,6 +5,7 @@ TreeDeciduous,TrendingUp,User,UserPlus,Users,Users2
 import React,{ useCallback,useEffect,useState } from 'react';
 import { API_BASE_URL } from '../../utils/apiConfig';
 import './FamilyTreeManagement.css';
+import FamilyTreeAdditionRequests from '../../components/FamilyTree/FamilyTreeAdditionRequests';
 
 interface Branch {
   id: string;
@@ -22,6 +23,7 @@ interface Branch {
 interface Member {
   id: string;
   membership_number: string;
+  membership_type?: string;
   full_name_ar: string;
   full_name_en?: string;
   phone: string;
@@ -216,7 +218,7 @@ const FamilyTreeManagement: React.FC = () => {
             <Users size={28} />
           </div>
           <div className="stat-info">
-            <span className="stat-number">{stats.totalMembers || members.length}</span>
+            <span className="stat-number">{stats.totalMembers ?? members.filter(m => m.membership_type !== 'tree_only').length}</span>
             <span className="stat-label">إجمالي الأعضاء</span>
           </div>
         </div>
@@ -236,7 +238,7 @@ const FamilyTreeManagement: React.FC = () => {
             <TrendingUp size={28} />
           </div>
           <div className="stat-info">
-            <span className="stat-number">{stats.activeMembers || members.filter(m => m.status === 'active').length}</span>
+            <span className="stat-number">{stats.activeMembers ?? members.filter(m => m.membership_type !== 'tree_only' && m.status === 'active').length}</span>
             <span className="stat-label">الأعضاء النشطين</span>
           </div>
         </div>
@@ -374,10 +376,10 @@ const FamilyTreeManagement: React.FC = () => {
                               <span className="member-id">{member.membership_number}</span>
                             </div>
                             <div className="member-balance">
-                              {formatCurrency(member.current_balance || 0)}
+                              {member.membership_type === 'tree_only' ? 'غير مشترك' : formatCurrency(member.current_balance || 0)}
                             </div>
                             <div className={`member-status status-${member.status}`}>
-                              {member.status === 'active' ? 'نشط' : 'غير نشط'}
+                              {member.membership_type === 'tree_only' ? 'في الشجرة فقط' : member.status === 'active' ? 'نشط' : 'غير نشط'}
                             </div>
                           </div>
                         ))
@@ -410,8 +412,8 @@ const FamilyTreeManagement: React.FC = () => {
                       <User size={40} />
                     )}
                   </div>
-                  <div className={`status-badge status-${member.status}`}>
-                    {member.status === 'active' ? '✓' : '○'}
+                  <div className={`status-badge status-${member.status}${member.membership_type === 'tree_only' ? ' tree-only-badge' : ''}`}>
+                    {member.membership_type === 'tree_only' ? 'في الشجرة فقط' : member.status === 'active' ? '✓' : '○'}
                   </div>
                 </div>
                 <div className="grid-card-body">
@@ -419,7 +421,7 @@ const FamilyTreeManagement: React.FC = () => {
                   <p className="member-id">{member.membership_number}</p>
                   <div className="member-details">
                     <span><Phone size={14} /> {member.phone}</span>
-                    <span><CreditCard size={14} /> {formatCurrency(member.current_balance || 0)}</span>
+                    <span><CreditCard size={14} /> {member.membership_type === 'tree_only' ? 'غير مشترك' : formatCurrency(member.current_balance || 0)}</span>
                   </div>
                 </div>
               </div>
@@ -461,10 +463,10 @@ const FamilyTreeManagement: React.FC = () => {
                       <td>{member.membership_number}</td>
                       <td dir="ltr">{member.phone}</td>
                       <td>{memberBranch?.branch_name_ar || memberBranch?.branch_name || '-'}</td>
-                      <td>{formatCurrency(member.current_balance || 0)}</td>
+                      <td>{member.membership_type === 'tree_only' ? 'غير مشترك' : formatCurrency(member.current_balance || 0)}</td>
                       <td>
                         <span className={`status-pill status-${member.status}`}>
-                          {member.status === 'active' ? 'نشط' : 'غير نشط'}
+                          {member.membership_type === 'tree_only' ? 'في الشجرة فقط' : member.status === 'active' ? 'نشط' : 'غير نشط'}
                         </span>
                       </td>
                       <td>
@@ -512,7 +514,7 @@ const FamilyTreeManagement: React.FC = () => {
                 </div>
                 <div className="detail-item">
                   <label>الرصيد الحالي</label>
-                  <span className="balance">{formatCurrency(selectedMember.current_balance || 0)}</span>
+                  <span className="balance">{selectedMember.membership_type === 'tree_only' ? 'غير مشترك' : formatCurrency(selectedMember.current_balance || 0)}</span>
                 </div>
                 <div className="detail-item">
                   <label>الفخذ</label>
@@ -523,7 +525,7 @@ const FamilyTreeManagement: React.FC = () => {
                 <div className="detail-item">
                   <label>الحالة</label>
                   <span className={`status-pill status-${selectedMember.status}`}>
-                    {selectedMember.status === 'active' ? 'نشط' : 'غير نشط'}
+                    {selectedMember.membership_type === 'tree_only' ? 'في الشجرة فقط' : selectedMember.status === 'active' ? 'نشط' : 'غير نشط'}
                   </span>
                 </div>
               </div>
@@ -535,4 +537,7 @@ const FamilyTreeManagement: React.FC = () => {
   );
 };
 
-export default FamilyTreeManagement;
+export default function FamilyTreeManagementWithRequests() {
+  const [revision, setRevision] = useState(0);
+  return <><FamilyTreeAdditionRequests onReviewed={() => setRevision(v => v + 1)} /><FamilyTreeManagement key={revision} /></>;
+}

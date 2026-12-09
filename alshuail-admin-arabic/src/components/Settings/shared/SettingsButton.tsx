@@ -25,6 +25,7 @@ export const SettingsButton: React.FC<SettingsButtonProps> = ({
 }) => {
   return (
     <button
+      className={`admin-settings-button admin-settings-button--${variant}`}
       style={{
         ...commonStyles.button[variant],
         display: 'flex',

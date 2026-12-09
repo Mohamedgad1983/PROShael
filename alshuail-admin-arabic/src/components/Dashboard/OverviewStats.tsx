@@ -15,13 +15,14 @@ interface OverviewStatsProps {
 }
 
 const OverviewStats: React.FC<OverviewStatsProps> = ({ stats }) => (
-  <div style={styles.statsGrid}>
+  <div className="admin-metrics" style={styles.statsGrid}>
     {stats.map((stat, index) => {
       const Icon = stat.icon;
 
       return (
         <div
           key={`${stat.title}-${index}`}
+          className={`admin-metric ${index === 0 ? 'admin-metric-primary' : ''}`}
           style={styles.statCard}
           onMouseEnter={(event) => {
             event.currentTarget.style.transform = 'translateY(-5px)';
@@ -30,13 +31,13 @@ const OverviewStats: React.FC<OverviewStatsProps> = ({ stats }) => (
             event.currentTarget.style.transform = 'translateY(0)';
           }}
         >
-          <div style={{ ...styles.iconBox, background: stat.color }}>
+          <div className="admin-metric-icon" style={{ ...styles.iconBox, background: stat.color }}>
             <Icon style={{ width: '30px', height: '30px', color: 'white' }} />
           </div>
           <h3 style={{ fontSize: '14px', color: 'rgba(255, 255, 255, 0.7)', marginBottom: '8px' }}>
             {stat.title}
           </h3>
-          <div style={{ fontSize: '24px', fontWeight: 400, marginBottom: '8px' }}>
+          <div className="admin-metric-value" style={{ fontSize: '24px', fontWeight: 400, marginBottom: '8px' }}>
             {stat.value}
           </div>
           <div style={{

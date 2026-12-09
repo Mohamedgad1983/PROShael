@@ -38,7 +38,7 @@ const MemberTable = ({ members, userRole, onSuspend, onNotify }) => {
 
   // Format balance display
   const formatBalance = (balance) => {
-    const isCompliant = balance >= 3600;
+    const isCompliant = balance >= 3000;
     const formattedBalance = balance.toLocaleString('en-US');
 
     return (
@@ -48,7 +48,7 @@ const MemberTable = ({ members, userRole, onSuspend, onNotify }) => {
         </span>
         {!isCompliant && (
           <span className="balance-deficit">
-            نقص: {(3600 - balance).toLocaleString('en-US')} ر.س
+            نقص: {(3000 - balance).toLocaleString('en-US')} ر.س
           </span>
         )}
       </div>
@@ -192,13 +192,13 @@ const MemberTable = ({ members, userRole, onSuspend, onNotify }) => {
         <div className="summary-item">
           <span className="summary-label">ملتزمون:</span>
           <span className="summary-value success">
-            {members.filter(m => m.balance >= 3600).length}
+            {members.filter(m => m.balance >= 3000).length}
           </span>
         </div>
         <div className="summary-item">
           <span className="summary-label">غير ملتزمين:</span>
           <span className="summary-value warning">
-            {members.filter(m => m.balance < 3600).length}
+            {members.filter(m => m.balance < 3000).length}
           </span>
         </div>
         <div className="summary-item">

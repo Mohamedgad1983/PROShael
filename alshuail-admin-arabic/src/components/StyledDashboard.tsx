@@ -45,6 +45,7 @@ import NewsManagement from '../pages/admin/NewsManagement';
 // @ts-ignore
 import InitiativesManagementNew from '../pages/admin/InitiativesManagement';
 import LoanRequestsList from '../pages/admin/LoanRequestsList';
+import TayseerIntake from '../pages/admin/TayseerIntake';
 import MarriageSupportList from '../pages/admin/MarriageSupportList';
 // @ts-ignore
 import SubscriptionDashboard from '../pages/admin/SubscriptionDashboard';
@@ -868,7 +869,10 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
     { id: 'payment-approvals', label: '✅ موافقات الدفعات', icon: BanknotesIcon },
     { id: 'bank-transfers', label: '🏦 طلبات التحويل', icon: BanknotesIcon },
     { id: 'expenses', label: '💰 المصروفات', icon: BanknotesIcon },
-    { id: 'loan-requests', label: '💳 طلبات السلف', icon: BanknotesIcon },
+    ...(process.env.REACT_APP_TAYSEER_INTAKE_ENABLED === 'true'
+      ? [{ id: 'tayseer', label: 'برنامج تيسير', icon: BanknotesIcon }]
+      : []),
+    { id: 'loan-requests', label: '💳 تمويل السلع', icon: BanknotesIcon },
     { id: 'marriage-support', label: '💍 دعم الزواج', icon: BanknotesIcon },
     { id: 'initiatives', label: 'المبادرات', icon: LightBulbIcon },
     { id: 'diyas', label: 'الديات', icon: ScaleIcon },
@@ -884,6 +888,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
     return (
       <button
         key={item.id}
+        className="admin-nav-item"
         onClick={() => handleSectionChange(item.id)}
         style={{
           ...styles.menuItem,
@@ -906,7 +911,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
         aria-current={isActive ? 'page' : undefined}
       >
         <Icon style={styles.menuIcon} />
-        <span style={styles.menuItemLabel}>{item.label}</span>
+        <span style={styles.menuItemLabel}>{item.label.replace(/^[^\p{L}\p{N}]+/u, '')}</span>
       </button>
     );
   });
@@ -1429,7 +1434,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
 
   return (
-    <div style={styles.container}>
+    <div className="admin-portal" data-section={activeSection} style={styles.container}>
       {/* Mobile Sidebar Overlay */}
 
       <div
@@ -1444,7 +1449,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
       {/* Header */}
 
-      <div style={styles.header}>
+      <div className="admin-topbar" style={styles.header}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <button
             className="mobile-menu-btn"
@@ -1480,10 +1485,10 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
       </div>
 
       {/* === التخطيط الرئيسي - Main Layout === */}
-      <div style={styles.mainLayout}>
+      <div className="admin-layout" style={styles.mainLayout}>
         {/* === الشريط الجانبي للكمبيوتر - Desktop Sidebar === */}
         {/* تصميم كلاسيكي بسيط مع أسماء الأقسام - Classic simple design with section names */}
-        <div className="desktop-sidebar" style={styles.sidebar}>
+        <div className="desktop-sidebar admin-sidebar" style={styles.sidebar}>
           {/* === الشعار والعنوان - Logo and Title === */}
           <div style={{ marginBottom: '1.5rem', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '1rem' }}>
             <img
@@ -1521,7 +1526,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
         {/* === الشريط الجانبي للموبايل - Mobile Sidebar === */}
 
         <div
-          className="mobile-sidebar"
+          className="mobile-sidebar admin-sidebar"
           style={{
             ...styles.sidebarMobile,
 
@@ -1599,10 +1604,10 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
         {/* Main Content */}
 
-        <div style={styles.content}>
+        <div className="admin-main" style={styles.content}>
           {/* Breadcrumbs */}
 
-          <div style={styles.breadcrumbs}>
+          <div className="admin-breadcrumbs" style={styles.breadcrumbs}>
             <HomeIcon style={{ width: '16px', height: '16px' }} />
 
             <ChevronLeftIcon
@@ -1615,6 +1620,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
           {/* Content Area with Transitions */}
 
           <div
+            className="admin-page-content"
             ref={contentRef}
             key={contentKey}
             style={styles.contentTransition}
@@ -1642,7 +1648,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
             ) : (
               <>
                 {/* === رأس القسم - Section Header === */}
-                <div style={styles.sectionHeader}>
+                <div className="admin-page-heading" style={styles.sectionHeader}>
                   <div
                     style={{
                       display: 'flex',
@@ -1758,6 +1764,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
                 {/* Loan requests (طلبات السلف) — same component serves
                     fund staff + brouj_partner; service picks the right URL. */}
                 {activeSection === 'loan-requests' && <LoanRequestsList />}
+                {activeSection === 'tayseer' && <TayseerIntake />}
 
                 {/* Marriage support (دعم الزواج) — committee chair + chairman workflow */}
                 {activeSection === 'marriage-support' && <MarriageSupportList />}

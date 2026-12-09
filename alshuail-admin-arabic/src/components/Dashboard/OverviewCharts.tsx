@@ -10,10 +10,10 @@ interface OverviewChartsProps {
 }
 
 const OverviewCharts: React.FC<OverviewChartsProps> = ({ revenueData, memberDistribution, chartOptions, tribalSectionsData }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+  <div className="admin-chart-grid" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
     {/* Tribal Sections Chart - Large and Centered */}
     {tribalSectionsData && (
-      <div style={{
+      <div className="admin-chart-card" style={{
         ...styles.chartCard,
         width: '100%',
         maxWidth: '600px',
@@ -118,14 +118,14 @@ const OverviewCharts: React.FC<OverviewChartsProps> = ({ revenueData, memberDist
 
     {/* Other Charts - Side by Side */}
     <div style={{...styles.chartsGrid, gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))'}}>
-      <div style={styles.chartCard}>
+      <div className="admin-chart-card" style={styles.chartCard}>
         <h3 style={{ fontSize: '18px', marginBottom: '1rem' }}>الإيرادات الشهرية</h3>
         <div style={{ height: 'calc(100% - 40px)' }}>
           <Line data={revenueData} options={chartOptions} />
         </div>
       </div>
 
-      <div style={styles.chartCard}>
+      <div className="admin-chart-card" style={styles.chartCard}>
         <h3 style={{ fontSize: '18px', marginBottom: '1rem' }}>توزيع الأعضاء</h3>
         <div style={{ height: 'calc(100% - 40px)' }}>
           <Doughnut data={memberDistribution} options={chartOptions} />

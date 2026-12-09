@@ -1,5 +1,5 @@
 import { toGregorian,toHijri } from 'hijri-converter';
-import React,{ memo,useEffect,useState } from 'react';
+import React,{ memo,useEffect,useId,useState } from 'react';
 
 import { logger } from '../../utils/logger';
 
@@ -19,6 +19,7 @@ const HIJRI_MONTHS = [
 ];
 
 const HijriDateInput = ({ label, value, onChange, className = 'form-input' }) => {
+  const fieldId = useId();
   const [gregorianDate, setGregorianDate] = useState('');
   const [hijriYear, setHijriYear] = useState('');
   const [hijriMonth, setHijriMonth] = useState('');
@@ -27,10 +28,11 @@ const HijriDateInput = ({ label, value, onChange, className = 'form-input' }) =>
   // Initialize dates from value prop
   useEffect(() => {
     if (value) {
-      const date = new Date(value);
+      const normalizedDate = String(value).slice(0, 10);
+      const date = new Date(`${normalizedDate}T12:00:00`);
       if (!isNaN(date.getTime())) {
         // Set Gregorian date
-        setGregorianDate(value);
+        setGregorianDate(normalizedDate);
 
         // Convert to Hijri
         const hijri = toHijri(
@@ -57,7 +59,7 @@ const HijriDateInput = ({ label, value, onChange, className = 'form-input' }) =>
     setGregorianDate(newDate);
 
     if (newDate) {
-      const date = new Date(newDate);
+      const date = new Date(`${newDate}T12:00:00`);
       // Convert to Hijri
       const hijri = toHijri(
         date.getFullYear(),
@@ -116,87 +118,33 @@ const HijriDateInput = ({ label, value, onChange, className = 'form-input' }) =>
   };
 
   return (
-    <div className="form-group">
-      {label && <label className="form-label">{label}</label>}
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '8px' }}>
-        {/* Gregorian Date Input */}
-        <div>
-          <label style={{ fontSize: '12px', color: '#666', marginBottom: '4px', display: 'block' }}>
-            التاريخ الميلادي
-          </label>
-          <input
-            type="date"
-            value={gregorianDate}
-            onChange={handleGregorianChange}
-            className={className}
-            style={{ width: '100%' }}
-          />
+    <fieldset className="form-group admin-date-field">
+      {label && <legend>{label}</legend>}
+      <div className="admin-date-pair">
+        <div className="admin-date-calendar">
+          <label htmlFor={`${fieldId}-gregorian`}>التاريخ الميلادي</label>
+          <input id={`${fieldId}-gregorian`} type="date" lang="en-GB" value={gregorianDate} onChange={handleGregorianChange} className={className} />
+          <small>اختر من التقويم أو أدخل التاريخ</small>
         </div>
-
-        {/* Hijri Date Input */}
-        <div>
-          <label style={{ fontSize: '12px', color: '#666', marginBottom: '4px', display: 'block' }}>
-            التاريخ الهجري
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: '4px' }}>
-            {/* Day */}
-            <input
-              type="number"
-              min="1"
-              max="30"
-              value={hijriDay}
-              onChange={(e) => handleHijriChange('day', e.target.value)}
-              placeholder="يوم"
-              className={className}
-              style={{
-                width: '100%',
-                padding: '6px',
-                fontSize: '14px',
-                textAlign: 'center'
-              }}
-            />
-
-            {/* Month */}
-            <select
-              value={hijriMonth}
-              onChange={(e) => handleHijriChange('month', e.target.value)}
-              className={className}
-              style={{
-                width: '100%',
-                padding: '6px',
-                fontSize: '13px'
-              }}
-            >
-              <option value="">الشهر</option>
-              {HIJRI_MONTHS.map(month => (
-                <option key={month.value} value={month.value}>
-                  {month.label}
-                </option>
-              ))}
-            </select>
-
-            {/* Year */}
-            <input
-              type="number"
-              min="1300"
-              max="1500"
-              value={hijriYear}
-              onChange={(e) => handleHijriChange('year', e.target.value)}
-              placeholder="سنة"
-              className={className}
-              style={{
-                width: '100%',
-                padding: '6px',
-                fontSize: '14px',
-                textAlign: 'center'
-              }}
-            />
+        <div className="admin-date-calendar">
+          <p className="admin-date-label">التاريخ الهجري</p>
+          <div className="admin-date-parts">
+            <label htmlFor={`${fieldId}-day`}>اليوم
+              <input id={`${fieldId}-day`} type="number" min="1" max="30" value={hijriDay} onChange={e => handleHijriChange('day', e.target.value)} placeholder="يوم" className={className} />
+            </label>
+            <label htmlFor={`${fieldId}-month`}>الشهر
+              <select id={`${fieldId}-month`} value={hijriMonth} onChange={e => handleHijriChange('month', e.target.value)} className={className}>
+                <option value="">الشهر</option>
+                {HIJRI_MONTHS.map(month => <option key={month.value} value={month.value}>{month.label}</option>)}
+              </select>
+            </label>
+            <label htmlFor={`${fieldId}-year`}>السنة
+              <input id={`${fieldId}-year`} type="number" min="1300" max="1500" value={hijriYear} onChange={e => handleHijriChange('year', e.target.value)} placeholder="سنة" className={className} />
+            </label>
           </div>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 };
-
 export default memo(HijriDateInput);

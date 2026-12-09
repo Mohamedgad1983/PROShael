@@ -1,5 +1,5 @@
 import React,{ memo,useCallback,useEffect,useMemo,useState } from 'react';
-import './MemberMonitoringDashboard.css';
+import './MonitoringWorkspace.css';
 
 // Import decomposed components
 import MemberMonitoringFilters from './MemberMonitoringFilters';
@@ -281,7 +281,7 @@ const MemberMonitoringDashboard = memo(() => {
   const issueCount = statistics.nonCompliantMembers + statistics.criticalMembers;
 
   return (
-    <div className="member-monitoring-dashboard">
+    <div className="monitoring-workspace">
       <MemberMonitoringHeader
         statistics={statistics}
         issueCount={issueCount}

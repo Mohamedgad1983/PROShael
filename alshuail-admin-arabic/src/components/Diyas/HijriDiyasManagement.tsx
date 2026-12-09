@@ -439,7 +439,7 @@ const HijriDiyasManagement: React.FC = () => {
 
     return (
       <div className="fixed inset-0 bg-black bg-opacity-70 backdrop-blur-sm z-50" onClick={() => setShowAddModal(false)}>
-        <div className="absolute inset-0 m-1 bg-white rounded-lg flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="admin-editor-dialog absolute inset-0 m-1 bg-white rounded-lg flex flex-col" onClick={(e) => e.stopPropagation()}>
           {/* Modal Header - Full Screen */}
           <div className="flex items-center justify-between px-3 py-2 border-b bg-gradient-to-r from-blue-50 to-purple-50">
             <div className="flex items-center gap-2">
@@ -454,7 +454,7 @@ const HijriDiyasManagement: React.FC = () => {
           {/* Form - Scrollable Content */}
           <div className="flex-1 overflow-y-auto px-3 py-3">
             <form>
-              <div className="grid grid-cols-12 gap-3">
+              <div className="admin-editor-grid grid grid-cols-12 gap-3">
               {/* Row 1: Title + Category + Priority + Amount */}
               <div className="col-span-6">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>عنوان الحالة *</label>
@@ -483,13 +483,13 @@ const HijriDiyasManagement: React.FC = () => {
               </div>
 
               {/* Row 2: Beneficiary + Start Date + Deadline Date */}
-              <div className="col-span-4">
+              <div className="col-span-12">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>المستفيد *</label>
                 <input type="text" value={diyaData.beneficiary} onChange={(e) => setDiyaData({ ...diyaData, beneficiary: e.target.value })} style={{ padding: '4px 8px', fontSize: '13px', height: '32px' }} className="w-full rounded-lg border border-gray-300" placeholder="اسم العائلة" required />
               </div>
               <div className="col-span-4">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>تاريخ البداية (هجري) *</label>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="admin-date-parts grid grid-cols-3 gap-1">
                   <select value={diyaData.startDay} onChange={(e) => setDiyaData({ ...diyaData, startDay: e.target.value })} style={{ padding: '4px', fontSize: '13px', height: '32px' }} className="rounded-lg border border-gray-300" required>
                     <option value="">يوم</option>
                     {days.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}
@@ -506,7 +506,7 @@ const HijriDiyasManagement: React.FC = () => {
               </div>
               <div className="col-span-4">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>الموعد النهائي (هجري) *</label>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="admin-date-parts grid grid-cols-3 gap-1">
                   <select value={diyaData.deadlineDay} onChange={(e) => setDiyaData({ ...diyaData, deadlineDay: e.target.value })} style={{ padding: '4px', fontSize: '13px', height: '32px' }} className="rounded-lg border border-gray-300" required>
                     <option value="">يوم</option>
                     {days.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}
@@ -523,11 +523,11 @@ const HijriDiyasManagement: React.FC = () => {
               </div>
 
               {/* Row 3: Description + Notes */}
-              <div className="col-span-6">
+              <div className="col-span-12">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>الوصف *</label>
                 <input type="text" value={diyaData.description} onChange={(e) => setDiyaData({ ...diyaData, description: e.target.value })} style={{ padding: '4px 8px', fontSize: '13px', height: '32px' }} className="w-full rounded-lg border border-gray-300" placeholder="تفاصيل الحالة" required />
               </div>
-              <div className="col-span-6">
+              <div className="col-span-12">
                 <label className="block text-xs text-gray-700" style={{ marginBottom: '2px' }}>ملاحظات</label>
                 <input type="text" value={diyaData.notes} onChange={(e) => setDiyaData({ ...diyaData, notes: e.target.value })} style={{ padding: '4px 8px', fontSize: '13px', height: '32px' }} className="w-full rounded-lg border border-gray-300" placeholder="ملاحظات" />
               </div>
@@ -976,8 +976,8 @@ const HijriDiyasManagement: React.FC = () => {
           value={`${statistics.totalCollected.toLocaleString('en-US')} ريال`}
           icon={CheckCircleIcon}
           gradient="#30D158, #34C759"
-          subtitle={`${((statistics.totalCollected / statistics.totalAmountNeeded) * 100).toFixed(1)}% من الهدف`}
-          trend="+25%"
+          subtitle={`${(statistics.totalAmountNeeded > 0 ? (statistics.totalCollected / statistics.totalAmountNeeded) * 100 : 0).toFixed(1)}% من الهدف`}
+
         />
         <StatCard
           title="المبلغ المتبقي"
@@ -989,7 +989,7 @@ const HijriDiyasManagement: React.FC = () => {
       </div>
 
       {/* Compact Search and Filters */}
-      <div className="flex items-center gap-2 mb-3">
+      <div className="admin-filter-toolbar flex items-center gap-2 mb-3">
         <div className="flex-1 relative">
           <input
             type="text"
@@ -1049,7 +1049,7 @@ const HijriDiyasManagement: React.FC = () => {
           onClick={() => setShowContributorsModal(false)}
         >
           <div
-            className="absolute inset-0 m-1 bg-white rounded-lg flex flex-col"
+            className="admin-editor-dialog absolute inset-0 m-1 bg-white rounded-lg flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Professional Header with Logo */}

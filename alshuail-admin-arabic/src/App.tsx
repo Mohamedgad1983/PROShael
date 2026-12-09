@@ -5,36 +5,23 @@ import logo from './assets/logo.svg';
 import AppleRegistrationForm from './components/Members/AppleRegistrationForm';
 import MemberRegistration from './components/Members/MemberRegistration';
 import PremiumRegistration from './components/Registration/PremiumRegistration';
+import TayseerIntake from './pages/admin/TayseerIntake';
 import StyledDashboard from './components/StyledDashboard';
 import { AuthProvider } from './contexts/AuthContext';
 import { RoleProvider } from './contexts/RoleContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import './styles/modern-login.css';
 import './styles/theme.css';
-import { AdminRoute,MemberRoute } from './utils/RouteGuard';
+import { AdminRoute, RequireAuth } from './utils/RouteGuard';
 import { showToast } from './utils/toast';
 
 import { logger } from './utils/logger';
 
 // Lazy-loaded Pages for Code Splitting
-// Mobile Pages (lazy-loaded)
-const MobileLogin = React.lazy(() => import('./pages/mobile/Login'));
-const ChangePassword = React.lazy(() => import('./pages/mobile/ChangePassword'));
-const MobileDashboard = React.lazy(() => import('./pages/mobile/Dashboard'));
-const MobileProfile = React.lazy(() => import('./pages/mobile/Profile'));
-const MobilePayment = React.lazy(() => import('./pages/mobile/Payment'));
-const MobilePaymentHistory = React.lazy(() => import('./pages/mobile/PaymentHistory'));
-const MobileNotifications = React.lazy(() => import('./pages/mobile/Notifications'));
-const MemberSubscriptionView = React.lazy(() => import('./pages/mobile/MemberSubscriptionView'));
-
 // Admin Pages (lazy-loaded)
 const InitiativeReport = React.lazy(() => import('./pages/admin/InitiativeReport'));
-
-// Member Pages - News & Initiatives (lazy-loaded)
-const MemberNews = React.lazy(() => import('./pages/member/News'));
-const MemberNewsDetail = React.lazy(() => import('./pages/member/NewsDetail'));
-const MemberNotificationsPage = React.lazy(() => import('./pages/member/Notifications'));
-const MemberInitiatives = React.lazy(() => import('./pages/member/Initiatives'));
+const PrivacyPolicy = React.lazy(() => import('./pages/PrivacyPolicy'));
+const TermsOfUse = React.lazy(() => import('./pages/TermsOfUse'));
 
 // Loading Fallback Component
 const PageLoading = () => (
@@ -52,8 +39,7 @@ const PageLoading = () => (
 const AdminDashboard: React.FC = () => {
   const [formData, setFormData] = React.useState({
     email: '',
-    password: '',
-    role: 'super_admin' // Default to super admin for admin login
+    password: ''
   });
   // Check localStorage for existing session
   React.useEffect(() => {
@@ -86,8 +72,7 @@ const AdminDashboard: React.FC = () => {
         },
         body: JSON.stringify({
           email: formData.email,
-          password: formData.password,
-          role: formData.role || 'super_admin'
+          password: formData.password
         })
       });
 
@@ -241,11 +226,6 @@ const App: React.FC = () => {
     logger.debug('🚀 App rendered, current path:', { pathname: window.location.pathname });
   }, []);
 
-  // If accessing standalone Mobile PWA (not React mobile routes), don't render React app
-  if (window.location.pathname.startsWith('/Mobile/')) {
-    return null; // Let the static HTML files be served
-  }
-
   return (
     <ThemeProvider>
       <AuthProvider>
@@ -253,24 +233,12 @@ const App: React.FC = () => {
           <Router>
             <Suspense fallback={<PageLoading />}>
               <Routes>
-              {/* Mobile PWA Routes - Member Interface (Prioritized) */}
-              <Route path="/mobile/login" element={<MobileLogin />} />
-              <Route path="/mobile/change-password" element={<MemberRoute><ChangePassword /></MemberRoute>} />
-              <Route path="/mobile/dashboard" element={<MemberRoute><MobileDashboard /></MemberRoute>} />
-              <Route path="/mobile/profile" element={<MemberRoute><MobileProfile /></MemberRoute>} />
-              <Route path="/mobile/payment" element={<MemberRoute><MobilePayment /></MemberRoute>} />
-              <Route path="/mobile/payment-history" element={<MemberRoute><MobilePaymentHistory /></MemberRoute>} />
-              <Route path="/mobile/notifications" element={<MemberRoute><MobileNotifications /></MemberRoute>} />
-              <Route path="/mobile/subscription" element={<MemberRoute><MemberSubscriptionView /></MemberRoute>} />
-              <Route path="/mobile/subscriptions" element={<Navigate to="/mobile/subscription" replace />} />
+              {/* Public legal pages used by the native iOS app and registration forms. */}
+              <Route path="/privacy" element={<PrivacyPolicy />} />
+              <Route path="/terms" element={<TermsOfUse />} />
 
-              {/* News & Initiatives Routes (Member) */}
-              <Route path="/mobile/news" element={<MemberRoute><MemberNews /></MemberRoute>} />
-              <Route path="/mobile/news/:id" element={<MemberRoute><MemberNewsDetail /></MemberRoute>} />
-              <Route path="/mobile/member-notifications" element={<MemberRoute><MemberNotificationsPage /></MemberRoute>} />
-              <Route path="/mobile/initiatives" element={<MemberRoute><MemberInitiatives /></MemberRoute>} />
-
-              <Route path="/mobile" element={<Navigate to="/mobile/login" replace />} />
+              {/* Member access is native iOS only; web member/PWA routes stay closed. */}
+              <Route path="/mobile/*" element={<Navigate to="/login" replace />} />
 
               {/* Public member registration route */}
               <Route path="/register/:token" element={<MemberRegistration />} />
@@ -282,8 +250,8 @@ const App: React.FC = () => {
               <Route path="/premium-register" element={<PremiumRegistration />} />
 
               {/* Redirect old /member routes to new /mobile routes */}
-              <Route path="/member" element={<Navigate to="/mobile/login" replace />} />
-              <Route path="/member/*" element={<Navigate to="/mobile/login" replace />} />
+              <Route path="/member" element={<Navigate to="/login" replace />} />
+              <Route path="/member/*" element={<Navigate to="/login" replace />} />
 
               {/* Family Tree Route */}
               <Route path="/family-tree" element={<AdminRoute><StyledDashboard onLogout={() => {
@@ -306,7 +274,9 @@ const App: React.FC = () => {
               }} /></AdminRoute>} />
 
               {/* Initiative Report - Keep separate route for detail page */}
-              <Route path="/admin/initiatives/:id/report" element={<AdminRoute><InitiativeReport /></AdminRoute>} />
+              <Route path="/admin/initiatives/:id/report" element={<AdminRoute><div className="admin-portal admin-standalone"><InitiativeReport /></div></AdminRoute>} />
+
+              <Route path="/admin/tayseer" element={<RequireAuth><div className="admin-portal admin-standalone"><TayseerIntake /></div></RequireAuth>} />
 
               {/* Admin routes - StyledDashboard with sidebar handles all /admin/* routes */}
               {/* This includes: /admin/dashboard, /admin/news, /admin/initiatives, /admin/subscriptions, /admin/diyas, etc. */}

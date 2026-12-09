@@ -46,16 +46,16 @@ const MemberMonitoringPagination = memo(({
   };
 
   return (
-    <div className="pagination-container">
-      <div className="pagination-info">
+    <div className="mon-pagination-container">
+      <div className="mon-pagination-info">
         <span>عرض {startItem} - {endItem} من {totalItems} عضو</span>
 
-        <div className="page-size-selector">
+        <div className="mon-page-size-selector">
           <label>عرض:</label>
           <select
             value={pageSize}
             onChange={handlePageSizeChange}
-            className="page-size-select"
+            className="mon-page-size-select"
           >
             <option value={10}>10</option>
             <option value={25}>25</option>
@@ -66,26 +66,26 @@ const MemberMonitoringPagination = memo(({
         </div>
       </div>
 
-      <div className="pagination-controls">
+      <div className="mon-pagination-controls">
         <button
           onClick={handlePrevPage}
           disabled={currentPage === 1}
-          className="page-btn"
+          className="mon-page-btn"
           aria-label="الصفحة السابقة"
         >
-          <ChevronRightIcon className="page-icon" />
+          <ChevronRightIcon className="mon-page-icon" />
         </button>
 
-        <div className="page-numbers">
+        <div className="mon-page-numbers">
           {currentPage > 3 && (
             <>
               <button
                 onClick={() => onPageChange(1)}
-                className="page-number"
+                className="mon-page-number"
               >
                 1
               </button>
-              {currentPage > 4 && <span className="page-ellipsis">...</span>}
+              {currentPage > 4 && <span className="mon-page-ellipsis">...</span>}
             </>
           )}
 
@@ -93,7 +93,7 @@ const MemberMonitoringPagination = memo(({
             <button
               key={page}
               onClick={() => onPageChange(page)}
-              className={`page-number ${page === currentPage ? 'active' : ''}`}
+              className={`mon-page-number ${page === currentPage ? 'active' : ''}`}
               aria-current={page === currentPage ? 'page' : undefined}
             >
               {page}
@@ -102,10 +102,10 @@ const MemberMonitoringPagination = memo(({
 
           {currentPage < totalPages - 2 && (
             <>
-              {currentPage < totalPages - 3 && <span className="page-ellipsis">...</span>}
+              {currentPage < totalPages - 3 && <span className="mon-page-ellipsis">...</span>}
               <button
                 onClick={() => onPageChange(totalPages)}
-                className="page-number"
+                className="mon-page-number"
               >
                 {totalPages}
               </button>
@@ -116,10 +116,10 @@ const MemberMonitoringPagination = memo(({
         <button
           onClick={handleNextPage}
           disabled={currentPage === totalPages}
-          className="page-btn"
+          className="mon-page-btn"
           aria-label="الصفحة التالية"
         >
-          <ChevronLeftIcon className="page-icon" />
+          <ChevronLeftIcon className="mon-page-icon" />
         </button>
       </div>
     </div>
