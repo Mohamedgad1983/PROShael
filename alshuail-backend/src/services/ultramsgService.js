@@ -65,12 +65,13 @@ export async function sendWhatsAppMessage(to, body) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: formData.toString()
+      body: formData.toString(),
+      signal: AbortSignal.timeout(30000)
     });
 
     const data = await response.json();
 
-    if (data.sent === 'true' || data.sent === true || data.id) {
+    if (response.ok && (data.sent === 'true' || data.sent === true || data.id)) {
       log.info('✅ WhatsApp message sent via Ultramsg', { 
         to: cleanPhone,
         messageId: data.id 
@@ -89,7 +90,8 @@ export async function sendWhatsAppMessage(to, body) {
       
       return {
         success: false,
-        error: data.error || data.message || 'فشل إرسال الرسالة'
+        error: data.error || data.message || 'فشل إرسال الرسالة',
+        status: response.status >= 500 ? 'unknown' : 'failed'
       };
     }
 
@@ -101,7 +103,8 @@ export async function sendWhatsAppMessage(to, body) {
     
     return {
       success: false,
-      error: error.message || 'خطأ في الاتصال بخدمة WhatsApp'
+      error: 'تعذر تأكيد نتيجة إرسال واتساب',
+      status: 'unknown'
     };
   }
 }

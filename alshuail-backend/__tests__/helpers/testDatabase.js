@@ -1,23 +1,50 @@
 /**
  * Test Database Utilities
- * Provides helpers for integration tests with real Supabase database
+ * Provides helpers for integration tests with an isolated PostgreSQL database.
  */
 
-import { createClient } from '@supabase/supabase-js';
 import jwt from 'jsonwebtoken';
+import pg from 'pg';
 
-// Use real database credentials from .env
-const SUPABASE_URL = process.env.SUPABASE_URL || 'https://oneiggrfzagqjbkdinin.supabase.co';
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
-const JWT_SECRET = process.env.JWT_SECRET || 'alshuail-super-secure-jwt-secret-key-2024-production-ready-32chars';
+const { Pool } = pg;
+const JWT_SECRET = process.env.JWT_SECRET;
 
-// Create test database client with service role (full access)
-export const testDb = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false
-  }
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET must be explicitly configured for integration tests');
+}
+
+const pool = new Pool(process.env.DATABASE_URL ? {
+  connectionString: process.env.DATABASE_URL,
+  ssl: false,
+} : {
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT || 5432),
+  database: process.env.DB_NAME,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  ssl: false,
 });
+
+const TEST_TABLES = new Set(['members', 'users', 'payments', 'subscriptions']);
+const safeIdentifier = (value) => {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(value)) {
+    throw new Error(`Unsafe test database identifier: ${value}`);
+  }
+  return `"${value}"`;
+};
+
+const insertRow = async (table, row) => {
+  if (!TEST_TABLES.has(table)) {
+    throw new Error(`Unsupported test table: ${table}`);
+  }
+  const columns = Object.keys(row);
+  const values = Object.values(row);
+  const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
+  const sql = `INSERT INTO ${safeIdentifier(table)} (${columns.map(safeIdentifier).join(', ')})
+               VALUES (${placeholders}) RETURNING *`;
+  const result = await pool.query(sql, values);
+  return result.rows[0];
+};
 
 /**
  * Test data storage - tracks created test data for cleanup
@@ -131,16 +158,7 @@ export const dbOps = {
    */
   async createMember(data = {}) {
     const memberData = dataFactory.member(data);
-    const { data: member, error } = await testDb
-      .from('members')
-      .insert([memberData])
-      .select()
-      .single();
-
-    if (error) {
-      console.error('Failed to create test member:', error);
-      throw error;
-    }
+    const member = await insertRow('members', memberData);
 
     testDataTracker.members.push(member.id);
     return member;
@@ -151,16 +169,7 @@ export const dbOps = {
    */
   async createPayment(memberId, data = {}) {
     const paymentData = dataFactory.payment(memberId, data);
-    const { data: payment, error } = await testDb
-      .from('payments')
-      .insert([paymentData])
-      .select()
-      .single();
-
-    if (error) {
-      console.error('Failed to create test payment:', error);
-      throw error;
-    }
+    const payment = await insertRow('payments', paymentData);
 
     testDataTracker.payments.push(payment.id);
     return payment;
@@ -170,54 +179,35 @@ export const dbOps = {
    * Get an existing member from database (for read-only tests)
    */
   async getExistingMember() {
-    const { data: member, error } = await testDb
-      .from('members')
-      .select('*')
-      .limit(1)
-      .single();
-
-    if (error) {
-      console.error('Failed to get existing member:', error);
-      return null;
-    }
-
-    return member;
+    const result = await pool.query('SELECT * FROM members ORDER BY created_at NULLS LAST LIMIT 1');
+    return result.rows[0] || null;
   },
 
   /**
    * Get an existing super admin user
    */
   async getExistingSuperAdmin() {
-    const { data: user, error } = await testDb
-      .from('users')
-      .select('*')
-      .eq('role', 'super_admin')
-      .limit(1)
-      .single();
-
-    if (error) {
-      console.error('Failed to get super admin:', error);
-      return null;
-    }
-
-    return user;
+    const result = await pool.query(
+      "SELECT * FROM users WHERE role = 'super_admin' ORDER BY created_at NULLS LAST LIMIT 1"
+    );
+    return result.rows[0] || null;
   },
 
-/**   * Get an existing subscription from database (for read-only tests)   */  async getExistingSubscription() {    const { data: subscription, error } = await testDb      .from('subscriptions')      .select('*')      .limit(1)      .single();    if (error) {      console.error('Failed to get existing subscription:', error);      return null;    }    return subscription;  },  /**   * Get an existing payment from database (for read-only tests)   */  async getExistingPayment() {    const { data: payment, error } = await testDb      .from('payments')      .select('*')      .limit(1)      .single();    if (error) {      console.error('Failed to get existing payment:', error);      return null;    }    return payment;  },
+  async getExistingSubscription() {
+    const result = await pool.query('SELECT * FROM subscriptions ORDER BY created_at NULLS LAST LIMIT 1');
+    return result.rows[0] || null;
+  },
+
+  async getExistingPayment() {
+    const result = await pool.query('SELECT * FROM payments ORDER BY created_at NULLS LAST LIMIT 1');
+    return result.rows[0] || null;
+  },
   /**
    * Get member count
    */
   async getMemberCount() {
-    const { count, error } = await testDb
-      .from('members')
-      .select('*', { count: 'exact', head: true });
-
-    if (error) {
-      console.error('Failed to get member count:', error);
-      return 0;
-    }
-
-    return count || 0;
+    const result = await pool.query('SELECT COUNT(*)::integer AS count FROM members');
+    return result.rows[0]?.count || 0;
   },
 
   /**
@@ -226,40 +216,23 @@ export const dbOps = {
   async cleanup() {
     const errors = [];
 
-    // Delete test payments
-    if (testDataTracker.payments.length > 0) {
-      const { error } = await testDb
-        .from('payments')
-        .delete()
-        .in('id', testDataTracker.payments);
-      if (error) errors.push({ table: 'payments', error });
-    }
-
-    // Delete test subscriptions
-    if (testDataTracker.subscriptions.length > 0) {
-      const { error } = await testDb
-        .from('subscriptions')
-        .delete()
-        .in('id', testDataTracker.subscriptions);
-      if (error) errors.push({ table: 'subscriptions', error });
-    }
-
-    // Delete test members
-    if (testDataTracker.members.length > 0) {
-      const { error } = await testDb
-        .from('members')
-        .delete()
-        .in('id', testDataTracker.members);
-      if (error) errors.push({ table: 'members', error });
-    }
-
-    // Delete test users
-    if (testDataTracker.users.length > 0) {
-      const { error } = await testDb
-        .from('users')
-        .delete()
-        .in('id', testDataTracker.users);
-      if (error) errors.push({ table: 'users', error });
+    for (const [table, ids] of [
+      ['payments', testDataTracker.payments],
+      ['subscriptions', testDataTracker.subscriptions],
+      ['members', testDataTracker.members],
+      ['users', testDataTracker.users],
+    ]) {
+      if (ids.length === 0) {
+        continue;
+      }
+      try {
+        await pool.query(
+          `DELETE FROM ${safeIdentifier(table)} WHERE id::text = ANY($1::text[])`,
+          [ids.map(String)]
+        );
+      } catch (error) {
+        errors.push({ table, error });
+      }
     }
 
     // Reset tracker
@@ -278,16 +251,7 @@ export const dbOps = {
  */
 export const testConnection = async () => {
   try {
-    const { data, error } = await testDb
-      .from('members')
-      .select('id')
-      .limit(1);
-
-    if (error) {
-      console.error('Database connection test failed:', error);
-      return false;
-    }
-
+    await pool.query('SELECT 1 FROM members LIMIT 1');
     return true;
   } catch (err) {
     console.error('Database connection error:', err);
@@ -333,7 +297,6 @@ export const testSetup = {
 };
 
 export default {
-  testDb,
   testDataTracker,
   generateToken,
   tokenFactory,

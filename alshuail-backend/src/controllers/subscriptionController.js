@@ -1,3 +1,4 @@
+import { subscriptionSinceAddition, syncSubscriptionSinceAddition } from '../services/newMemberSubscriptionPolicy.js';
 /**
  * @fileoverview Subscription Management Controller
  * @description Handles all subscription-related operations including
@@ -17,6 +18,34 @@
 
 import { query, getClient } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import {
+  SUBSCRIPTION_POLICY,
+  clampSubscriptionBalance,
+  remainingSubscriptionBalance,
+  subscriptionMonthsFromBalance,
+  subscriptionStatusFromBalance,
+  toFiniteAmount
+} from '../constants/subscriptionPolicy.js';
+import { assertManualPaymentMethod } from '../constants/paymentMethodPolicy.js';
+
+const normalizeSubscriptionRow = (row) => {
+  const balance = clampSubscriptionBalance(
+    row.member_current_balance ?? row.current_balance
+  );
+
+  return {
+    ...row,
+    current_balance: balance,
+    paid_amount: balance,
+    total_amount: SUBSCRIPTION_POLICY.MAX_BALANCE,
+    remaining_amount: remainingSubscriptionBalance(balance),
+    amount_due: remainingSubscriptionBalance(balance),
+    months_paid_ahead: subscriptionMonthsFromBalance(balance),
+    status: subscriptionStatusFromBalance(balance),
+    ...subscriptionSinceAddition(row.subscription_started_on, balance),
+    member_current_balance: undefined
+  };
+};
 
 // ========================================
 // 1. Get all subscription plans (PUBLIC)
@@ -59,17 +88,29 @@ export const getMemberSubscription = async (req, res) => {
       });
     }
 
-    // STEP 1: Get member info including current_balance from members table (source of truth)
-    let memberBalance = 0;
-    let memberInfo = null;
-    try {
-      const { rows } = await query('SELECT id, phone, current_balance, full_name_ar FROM members WHERE id = $1', [member_id]);
-      memberInfo = rows[0];
-      memberBalance = parseFloat(memberInfo?.current_balance || 0);
-      log.info('getMemberSubscription: member info', { id: memberInfo?.id, phone: memberInfo?.phone, current_balance: memberInfo?.current_balance });
-    } catch (e) {
-      log.error('getMemberSubscription: member query failed', { error: e.message });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(member_id))) {
+      return res.status(404).json({
+        success: false,
+        message: 'العضو غير موجود'
+      });
     }
+
+    // STEP 1: Get member info including current_balance from members table (source of truth)
+    const { rows: memberRows } = await query(
+      'SELECT id, phone, current_balance, full_name_ar, subscription_started_on FROM members WHERE id = $1',
+      [member_id]
+    );
+    const memberInfo = memberRows[0];
+
+    if (!memberInfo) {
+      return res.status(404).json({
+        success: false,
+        message: 'العضو غير موجود'
+      });
+    }
+
+    const memberBalance = clampSubscriptionBalance(memberInfo.current_balance);
+    log.info('getMemberSubscription: member info', { id: memberInfo.id, phone: memberInfo.phone, current_balance: memberInfo.current_balance });
 
     // STEP 2: Calculate balance from payments table
     // Try multiple strategies to match payments to this member
@@ -82,7 +123,8 @@ export const getMemberSubscription = async (req, res) => {
       const { rows: balanceRows } = await query(
         `SELECT COALESCE(SUM(amount), 0) as total_paid, COUNT(*) as payment_count, MAX(payment_date) as last_payment_date
          FROM payments
-         WHERE beneficiary_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+         WHERE beneficiary_id = $1 AND category = 'subscription'
+           AND amount > 0 AND status IN ('approved', 'paid')`,
         [member_id]
       );
       totalPaid = parseFloat(balanceRows[0]?.total_paid || 0);
@@ -99,7 +141,10 @@ export const getMemberSubscription = async (req, res) => {
         const { rows: balanceRows } = await query(
           `SELECT COALESCE(SUM(amount), 0) as total_paid, COUNT(*) as payment_count, MAX(payment_date) as last_payment_date
            FROM payments
-           WHERE payer_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+           WHERE payer_id = $1
+             AND (beneficiary_id IS NULL OR beneficiary_id = payer_id)
+             AND category = 'subscription'
+             AND amount > 0 AND status IN ('approved', 'paid')`,
           [member_id]
         );
         const paidAsPayer = parseFloat(balanceRows[0]?.total_paid || 0);
@@ -121,7 +166,8 @@ export const getMemberSubscription = async (req, res) => {
         const { rows: balanceRows } = await query(
           `SELECT COALESCE(SUM(amount), 0) as total_paid, COUNT(*) as payment_count, MAX(payment_date) as last_payment_date
            FROM payments
-           WHERE member_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+           WHERE member_id = $1 AND category = 'subscription'
+             AND amount > 0 AND status IN ('approved', 'paid')`,
           [member_id]
         );
         const paidByMemberId = parseFloat(balanceRows[0]?.total_paid || 0);
@@ -155,11 +201,12 @@ export const getMemberSubscription = async (req, res) => {
       log.warn('v_subscription_overview query failed, using payments only', { error: e.message });
     }
 
-    const actualBalance = Math.max(totalPaid, memberBalance);
-    const TOTAL_REQUIRED = 3000;
-    const amountDue = Math.max(0, TOTAL_REQUIRED - actualBalance);
-    const status = actualBalance >= TOTAL_REQUIRED ? 'active' : 'overdue';
-    const monthsPaidAhead = Math.floor(actualBalance / 50);
+    // members.current_balance is the authoritative imported/reconciled value.
+    // Payment rows are incomplete for legacy years, so they are metadata only.
+    const actualBalance = memberBalance;
+    const amountDue = remainingSubscriptionBalance(actualBalance);
+    const status = subscriptionStatusFromBalance(actualBalance);
+    const monthsPaidAhead = subscriptionMonthsFromBalance(actualBalance);
 
     res.json({
       success: true,
@@ -168,13 +215,14 @@ export const getMemberSubscription = async (req, res) => {
         member_id: String(member_id),
         status: status,
         current_balance: String(actualBalance),
-        total_paid: String(totalPaid),
-        total_required: String(TOTAL_REQUIRED),
+        total_paid: String(actualBalance),
+        total_required: String(SUBSCRIPTION_POLICY.MAX_BALANCE),
         months_paid_ahead: monthsPaidAhead,
         next_payment_due: subscriptionExtra?.next_payment_due || null,
         last_payment_date: lastPaymentDate ? String(lastPaymentDate) : null,
         amount_due: String(amountDue),
-        plan_name: subscriptionExtra?.plan_name || 'اشتراك سنوي'
+        plan_name: memberInfo.subscription_started_on ? 'اشتراك من تاريخ الإضافة' : subscriptionExtra?.plan_name || 'اشتراك سنوي',
+        ...subscriptionSinceAddition(memberInfo.subscription_started_on, actualBalance)
       }
     });
   } catch (error) {
@@ -215,7 +263,9 @@ export const getPaymentHistory = async (req, res) => {
 
     // Strategy 1: beneficiary_id
     const { rows: countRows1 } = await query(
-      `SELECT COUNT(*) AS count FROM payments WHERE beneficiary_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+      `SELECT COUNT(*) AS count FROM payments
+       WHERE beneficiary_id = $1 AND category = 'subscription'
+         AND amount > 0 AND status IN ('approved', 'paid')`,
       [memberId]
     );
     total = parseInt(countRows1[0].count) || 0;
@@ -225,7 +275,8 @@ export const getPaymentHistory = async (req, res) => {
       const { rows } = await query(
         `SELECT id, beneficiary_id, payer_id, subscription_year, fiscal_year, amount, payment_date, payment_method, receipt_number, notes, notes_ar, status, category, created_at
          FROM payments
-         WHERE beneficiary_id = $1 AND amount > 0 AND status IN ('approved', 'paid')
+         WHERE beneficiary_id = $1 AND category = 'subscription'
+           AND amount > 0 AND status IN ('approved', 'paid')
          ORDER BY payment_date DESC NULLS LAST, created_at DESC
          LIMIT $2 OFFSET $3`,
         [memberId, limit, offset]
@@ -236,7 +287,11 @@ export const getPaymentHistory = async (req, res) => {
     // Strategy 2: payer_id
     if (total === 0) {
       const { rows: countRows2 } = await query(
-        `SELECT COUNT(*) AS count FROM payments WHERE payer_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+        `SELECT COUNT(*) AS count FROM payments
+         WHERE payer_id = $1
+           AND (beneficiary_id IS NULL OR beneficiary_id = payer_id)
+           AND category = 'subscription'
+           AND amount > 0 AND status IN ('approved', 'paid')`,
         [memberId]
       );
       total = parseInt(countRows2[0].count) || 0;
@@ -245,7 +300,10 @@ export const getPaymentHistory = async (req, res) => {
         const { rows } = await query(
           `SELECT id, beneficiary_id, payer_id, subscription_year, fiscal_year, amount, payment_date, payment_method, receipt_number, notes, notes_ar, status, category, created_at
            FROM payments
-           WHERE payer_id = $1 AND amount > 0 AND status IN ('approved', 'paid')
+           WHERE payer_id = $1
+             AND (beneficiary_id IS NULL OR beneficiary_id = payer_id)
+             AND category = 'subscription'
+             AND amount > 0 AND status IN ('approved', 'paid')
            ORDER BY payment_date DESC NULLS LAST, created_at DESC
            LIMIT $2 OFFSET $3`,
           [memberId, limit, offset]
@@ -258,7 +316,9 @@ export const getPaymentHistory = async (req, res) => {
     if (total === 0) {
       try {
         const { rows: countRows3 } = await query(
-          `SELECT COUNT(*) AS count FROM payments WHERE member_id = $1 AND amount > 0 AND status IN ('approved', 'paid')`,
+          `SELECT COUNT(*) AS count FROM payments
+           WHERE member_id = $1 AND category = 'subscription'
+             AND amount > 0 AND status IN ('approved', 'paid')`,
           [memberId]
         );
         total = parseInt(countRows3[0].count) || 0;
@@ -267,7 +327,8 @@ export const getPaymentHistory = async (req, res) => {
           const { rows } = await query(
             `SELECT id, beneficiary_id, payer_id, subscription_year, fiscal_year, amount, payment_date, payment_method, receipt_number, notes, notes_ar, status, category, created_at
              FROM payments
-             WHERE member_id = $1 AND amount > 0 AND status IN ('approved', 'paid')
+             WHERE member_id = $1 AND category = 'subscription'
+               AND amount > 0 AND status IN ('approved', 'paid')
              ORDER BY payment_date DESC NULLS LAST, created_at DESC
              LIMIT $2 OFFSET $3`,
             [memberId, limit, offset]
@@ -313,82 +374,49 @@ export const getPaymentHistory = async (req, res) => {
 
 // ========================================
 // 4. Get all subscriptions (ADMIN ONLY)
-// Uses v_subscription_overview view for compatibility,
-// then overrides current_balance with members.current_balance (source of truth)
+// Uses the view for member/plan metadata and members.current_balance for money.
 // ========================================
 export const getAllSubscriptions = async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const limit = Math.min(parseInt(req.query.limit) || 20, 50);
-    const offset = (page - 1) * limit;
     const statusFilter = req.query.status; // 'all', 'active', 'overdue'
     const searchTerm = req.query.search;
 
-    // Build dynamic WHERE clauses
-    const conditions = [];
     const params = [];
-    let paramIndex = 1;
+    const searchClause = searchTerm
+      ? 'WHERE (v.member_name ILIKE $1 OR v.phone ILIKE $1)'
+      : '';
+    if (searchTerm) params.push(`%${searchTerm}%`);
 
-    if (statusFilter && statusFilter !== 'all') {
-      conditions.push(`status = $${paramIndex++}`);
-      params.push(statusFilter);
-    }
-
-    if (searchTerm) {
-      conditions.push(`(member_name ILIKE $${paramIndex} OR phone ILIKE $${paramIndex})`);
-      params.push(`%${searchTerm}%`);
-      paramIndex++;
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    // Get total count
-    const { rows: countRows } = await query(
-      `SELECT COUNT(*) AS count FROM v_subscription_overview ${whereClause}`,
+    const { rows } = await query(
+      `SELECT v.*, m.current_balance AS member_current_balance, m.subscription_started_on
+       FROM v_subscription_overview v
+       LEFT JOIN members m ON m.id = v.member_id
+       ${searchClause}
+       ORDER BY v.next_payment_due ASC NULLS LAST`,
       params
     );
-    const total = parseInt(countRows[0].count) || 0;
 
-    // Get paginated data
-    const { rows: subscriptions } = await query(
-      `SELECT * FROM v_subscription_overview ${whereClause} ORDER BY next_payment_due ASC LIMIT $${paramIndex++} OFFSET $${paramIndex}`,
-      [...params, limit, offset]
+    const normalizedRows = rows.map(normalizeSubscriptionRow);
+    const filteredRows = statusFilter && statusFilter !== 'all'
+      ? normalizedRows.filter(subscription => subscription.status === statusFilter)
+      : normalizedRows;
+    const total = filteredRows.length;
+    const offset = (page - 1) * limit;
+    const subscriptions = filteredRows.slice(offset, offset + limit);
+
+    const { rows: statsRows } = await query(
+      `SELECT m.current_balance AS member_current_balance, m.subscription_started_on
+       FROM subscriptions s
+       INNER JOIN members m ON m.id = s.member_id`
     );
-
-    // FIX: Override current_balance with SUM from payments table (source of truth)
-    if (subscriptions.length > 0) {
-      const memberIds = subscriptions.map(s => s.member_id);
-      try {
-        const { rows: balances } = await query(
-          `SELECT beneficiary_id as member_id, COALESCE(SUM(amount), 0) as real_balance
-           FROM payments
-           WHERE beneficiary_id = ANY($1) AND amount > 0 AND status IN ('approved', 'paid')
-           GROUP BY beneficiary_id`,
-          [memberIds]
-        );
-        const balanceMap = {};
-        for (const b of balances) {
-          balanceMap[b.member_id] = parseFloat(b.real_balance) || 0;
-        }
-        for (const sub of subscriptions) {
-          if (balanceMap[sub.member_id] !== undefined) {
-            sub.current_balance = balanceMap[sub.member_id];
-          }
-        }
-      } catch (e) {
-        log.warn('Could not fetch real balances from payments, using view balances', { error: e.message });
-      }
-    }
-
-    // Get quick stats
-    const { rows: stats } = await query(
-      'SELECT status FROM v_subscription_overview'
-    );
+    const stats = statsRows.map(row => normalizeSubscriptionRow(row).status);
 
     const statsData = {
       total_members: stats?.length || 0,
-      active: stats?.filter(s => s.status === 'active').length || 0,
-      overdue: stats?.filter(s => s.status === 'overdue').length || 0
+      active: stats?.filter(status => status === 'active').length || 0,
+      overdue: stats?.filter(status => status === 'overdue').length || 0
     };
 
     res.json({
@@ -414,22 +442,24 @@ export const getAllSubscriptions = async (req, res) => {
 // ========================================
 export const getSubscriptionStats = async (req, res) => {
   try {
-    // Get all subscriptions from view
-    const { rows: subscriptions } = await query(
-      'SELECT * FROM v_subscription_overview'
+    const { rows } = await query(
+      `SELECT m.current_balance AS member_current_balance, m.subscription_started_on
+       FROM subscriptions s
+       INNER JOIN members m ON m.id = s.member_id`
     );
+    const subscriptions = rows.map(row => normalizeSubscriptionRow(row));
 
     const total_members = subscriptions.length;
     const active = subscriptions.filter(s => s.status === 'active').length;
     const overdue = subscriptions.filter(s => s.status === 'overdue').length;
 
     // Monthly revenue: 50 SAR per member
-    const monthly_revenue = total_members * 50;
+    const monthly_revenue = total_members * SUBSCRIPTION_POLICY.MONTHLY_FEE;
 
     // Total overdue amount
     const overdue_amount = subscriptions
       .filter(s => s.status === 'overdue')
-      .reduce((sum, s) => sum + (s.amount_due || 50), 0);
+      .reduce((sum, s) => sum + s.amount_due, 0);
 
     // Average months paid ahead
     const avg_months_ahead = total_members > 0
@@ -460,13 +490,18 @@ export const getSubscriptionStats = async (req, res) => {
 // ========================================
 export const getOverdueMembers = async (req, res) => {
   try {
-    const { rows: overdueMembers } = await query(
-      'SELECT * FROM v_subscription_overview WHERE status = $1 ORDER BY next_payment_due ASC',
-      ['overdue']
+    const { rows } = await query(
+      `SELECT v.*, m.current_balance AS member_current_balance, m.subscription_started_on
+       FROM v_subscription_overview v
+       INNER JOIN members m ON m.id = v.member_id
+       WHERE COALESCE(m.current_balance, 0) < $1
+       ORDER BY v.next_payment_due ASC NULLS LAST`,
+      [SUBSCRIPTION_POLICY.MAX_BALANCE]
     );
+    const overdueMembers = rows.map(normalizeSubscriptionRow).filter(row => row.status === 'overdue');
 
     const total_due = overdueMembers.reduce((sum, member) =>
-      sum + (member.amount_due || 50), 0);
+      sum + member.amount_due, 0);
 
     res.json({
       success: true,
@@ -487,7 +522,6 @@ export const getOverdueMembers = async (req, res) => {
 // 7. Record a payment (ADMIN ONLY)
 // Supports pay-on-behalf: payer_id pays, beneficiary_id receives credit
 // TRANSACTION: payment insert + subscription update + member balance update + notification
-// FIX: Removed 3000 SAR cap - members who pay more should see their real balance
 // ========================================
 export const recordPayment = async (req, res) => {
   try {
@@ -506,6 +540,10 @@ export const recordPayment = async (req, res) => {
     const actualPayerId = payer_id || member_id;
     const actualBeneficiaryId = beneficiary_id || member_id;
     const isOnBehalf = actualPayerId !== actualBeneficiaryId;
+    const manualPaymentMethod = assertManualPaymentMethod(payment_method, {
+      allowBankTransfer: false,
+      fallback: 'cash',
+    });
 
     // Validation
     if (!actualBeneficiaryId || !amount || !months) {
@@ -515,17 +553,27 @@ export const recordPayment = async (req, res) => {
       });
     }
 
-    if (amount < 50) {
+    const numericAmount = toFiniteAmount(amount, Number.NaN);
+    const numericMonths = Number.parseInt(months, 10);
+
+    if (!Number.isFinite(numericAmount) || numericAmount < SUBSCRIPTION_POLICY.MONTHLY_FEE) {
       return res.status(400).json({
         success: false,
         message: 'الحد الأدنى للدفع 50 ريال'
       });
     }
 
-    if (amount % 50 !== 0) {
+    if (numericAmount % SUBSCRIPTION_POLICY.MONTHLY_FEE !== 0) {
       return res.status(400).json({
         success: false,
         message: 'المبلغ يجب أن يكون من مضاعفات الـ 50 ريال'
+      });
+    }
+
+    if (numericMonths !== numericAmount / SUBSCRIPTION_POLICY.MONTHLY_FEE) {
+      return res.status(400).json({
+        success: false,
+        message: 'عدد الأشهر لا يطابق مبلغ الدفعة'
       });
     }
 
@@ -545,10 +593,29 @@ export const recordPayment = async (req, res) => {
 
     // Get beneficiary's user_id for notification
     const { rows: beneficiaryRows } = await query(
-      'SELECT user_id, full_name FROM members WHERE id = $1 LIMIT 1',
+      'SELECT user_id, full_name, current_balance FROM members WHERE id = $1 LIMIT 1',
       [actualBeneficiaryId]
     );
     const beneficiaryMember = beneficiaryRows[0];
+
+    if (!beneficiaryMember) {
+      return res.status(404).json({
+        success: false,
+        message: 'لم يتم العثور على العضو المستفيد'
+      });
+    }
+
+    const currentBalance = clampSubscriptionBalance(beneficiaryMember.current_balance);
+    const remainingBalance = remainingSubscriptionBalance(currentBalance);
+    if (numericAmount > remainingBalance) {
+      return res.status(409).json({
+        success: false,
+        message: `الدفعة تتجاوز الرصيد المتبقي (${remainingBalance} ريال)`,
+        current_balance: currentBalance,
+        remaining_balance: remainingBalance,
+        maximum_balance: SUBSCRIPTION_POLICY.MAX_BALANCE
+      });
+    }
 
     // Get payer's info if on-behalf payment
     let payerMember = null;
@@ -560,12 +627,10 @@ export const recordPayment = async (req, res) => {
       payerMember = payerRows[0];
     }
 
-    // Calculate new values - no artificial cap, allow actual balance to grow
-    const calculated_balance = (subscription.current_balance || 0) + amount;
-    const new_balance = calculated_balance;
-    const months_paid_ahead = Math.floor(new_balance / 50);
-    const next_payment_due = new Date();
-    next_payment_due.setMonth(next_payment_due.getMonth() + months_paid_ahead);
+    let new_balance = currentBalance + numericAmount;
+    let months_paid_ahead = subscriptionMonthsFromBalance(new_balance);
+    let status = subscriptionStatusFromBalance(new_balance);
+    let next_payment_due = status === 'active' ? null : new Date();
 
     // === TRANSACTION: payment + subscription + member balance + notification ===
     const client = await getClient();
@@ -573,25 +638,43 @@ export const recordPayment = async (req, res) => {
     try {
       await client.query('BEGIN');
 
+      // Serialize payments for the same beneficiary to prevent concurrent
+      // requests from crossing the SAR 3,000 ceiling.
+      const { rows: lockedMemberRows } = await client.query(
+        'SELECT current_balance FROM members WHERE id = $1 FOR UPDATE',
+        [actualBeneficiaryId]
+      );
+      const lockedBalance = clampSubscriptionBalance(lockedMemberRows[0]?.current_balance);
+      if (numericAmount > remainingSubscriptionBalance(lockedBalance)) {
+        const capError = new Error('الدفعة تتجاوز الحد الأقصى للاشتراك (3,000 ريال)');
+        capError.statusCode = 409;
+        throw capError;
+      }
+      new_balance = lockedBalance + numericAmount;
+      months_paid_ahead = subscriptionMonthsFromBalance(new_balance);
+      status = subscriptionStatusFromBalance(new_balance);
+      next_payment_due = status === 'active' ? null : new Date();
+
       // 1. Insert payment
       const { rows: paymentRows } = await client.query(
         `INSERT INTO payments (
           subscription_id, payer_id, beneficiary_id, is_on_behalf,
           amount, months_purchased, payment_date, payment_method,
-          receipt_number, reference_number, status, processed_by, processing_notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+          receipt_number, reference_number, category, status, processed_by, processing_notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         RETURNING *`,
         [
           subscription.id,
           actualPayerId,
           actualBeneficiaryId,
           isOnBehalf,
-          amount,
-          months,
+          numericAmount,
+          numericMonths,
           new Date().toISOString(),
-          payment_method || 'cash',
+          manualPaymentMethod,
           receipt_number || `REC-${Date.now()}`,
           `REF-${Date.now()}`,
+          'subscription',
           'paid',
           req.user.id || req.user.user_id,
           isOnBehalf
@@ -606,15 +689,21 @@ export const recordPayment = async (req, res) => {
         `UPDATE subscriptions SET
           current_balance = $1, months_paid_ahead = $2,
           next_payment_due = $3, last_payment_date = $4,
-          last_payment_amount = $5, status = $6, updated_at = $7
-        WHERE id = $8`,
+          last_payment_amount = $5, status = $6,
+          amount = $7, total_amount = $7, paid_amount = $1,
+          remaining_amount = $8, payment_status = $9,
+          start_date = '2021-01-01', end_date = '2025-12-31', updated_at = $10
+        WHERE id = $11`,
         [
           new_balance,
           months_paid_ahead,
-          next_payment_due.toISOString(),
+          next_payment_due?.toISOString() || null,
           new Date().toISOString(),
-          amount,
-          'active',
+          numericAmount,
+          status,
+          SUBSCRIPTION_POLICY.MAX_BALANCE,
+          remainingSubscriptionBalance(new_balance),
+          status === 'active' ? 'paid' : 'pending',
           new Date().toISOString(),
           subscription.id
         ]
@@ -622,15 +711,21 @@ export const recordPayment = async (req, res) => {
 
       // 3. Update beneficiary's member balance (all balance fields)
       await client.query(
-        `UPDATE members SET balance = $1, current_balance = $1, total_paid = $1 WHERE id = $2`,
-        [new_balance, actualBeneficiaryId]
+        `UPDATE members
+         SET balance = $1, current_balance = $1, total_balance = $1,
+             total_paid = $1, is_compliant = ($1 >= $2),
+             balance_status = CASE WHEN $1 >= $2 THEN 'sufficient' ELSE 'insufficient' END,
+             payment_status = CASE WHEN $1 >= $2 THEN 'paid' ELSE 'pending' END,
+             updated_at = NOW()
+         WHERE id = $3`,
+        [new_balance, SUBSCRIPTION_POLICY.MAX_BALANCE, actualBeneficiaryId]
       );
 
       // 4. Create notification for beneficiary
       if (beneficiaryMember?.user_id) {
         const notificationMessage = isOnBehalf && payerMember
-          ? `تم تسجيل دفعة بمبلغ ${amount} ريال من ${payerMember.full_name} نيابة عنك. شكراً لك!`
-          : `تم تسجيل دفعة بمبلغ ${amount} ريال. شكراً لك!`;
+          ? `تم تسجيل دفعة بمبلغ ${numericAmount} ريال من ${payerMember.full_name} نيابة عنك. شكراً لك!`
+          : `تم تسجيل دفعة بمبلغ ${numericAmount} ريال. شكراً لك!`;
 
         await client.query(
           `INSERT INTO notifications (user_id, title, message, type, priority, read)
@@ -646,6 +741,7 @@ export const recordPayment = async (req, res) => {
         );
       }
 
+      await syncSubscriptionSinceAddition((text, params) => client.query(text, params), actualBeneficiaryId);
       await client.query('COMMIT');
     } catch (e) {
       await client.query('ROLLBACK');
@@ -661,7 +757,7 @@ export const recordPayment = async (req, res) => {
         : 'تم تسجيل الدفعة بنجاح',
       new_balance,
       months_ahead: months_paid_ahead,
-      next_due: next_payment_due.toISOString().split('T')[0],
+      next_due: next_payment_due?.toISOString().split('T')[0] || null,
       payment_id: payment.id,
       is_on_behalf: isOnBehalf,
       payer: isOnBehalf ? {
@@ -675,7 +771,7 @@ export const recordPayment = async (req, res) => {
     });
   } catch (error) {
     log.error('Subscription: Record payment error', { error: error.message });
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
       message: 'فشل في تسجيل الدفعة',
       error: error.message
@@ -730,13 +826,14 @@ export const sendPaymentReminder = async (req, res) => {
 
     // Send notifications
     for (const member of members) {
-      if (member.user_id) {
+      if (member.id) {
         try {
           await query(
-            `INSERT INTO notifications (user_id, title, message, type, priority, read)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
+            `INSERT INTO notifications (member_id, user_id, title, message, type, priority, read)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
-              member.user_id,
+              member.id,
+              member.user_id || null,
               'تنبيه دفع الاشتراك',
               'اشتراكك الشهري (50 ريال) متأخر. الرجاء الدفع في أقرب وقت.',
               'payment_reminder',
@@ -766,7 +863,7 @@ export const sendPaymentReminder = async (req, res) => {
           member_id: member.id,
           phone: member.phone,
           status: 'failed',
-          error: 'No user_id'
+          error: 'No member_id'
         });
       }
     }

@@ -14,12 +14,6 @@ export const authenticate = async (req, res, next) => {
 
     if (!token) {
       log.debug('No token provided');
-      // Allow access without token for read-only dashboard endpoints
-      if (req.originalUrl.includes('member-monitoring') || req.originalUrl.includes('dashboard/stats')) {
-        log.info('Allowing public access to read-only dashboard endpoint');
-        req.user = { id: 'public-access', role: 'viewer' };
-        return next();
-      }
       return res.status(401).json({
         success: false,
         error: 'Authentication required',
@@ -45,12 +39,6 @@ export const authenticate = async (req, res, next) => {
         }
 
         if (err.name === 'JsonWebTokenError') {
-          // Allow access even with malformed token for read-only dashboard endpoints
-          if (req.originalUrl.includes('member-monitoring') || req.originalUrl.includes('dashboard/stats')) {
-            log.info('Allowing public access with malformed token for read-only endpoint');
-            req.user = { id: 'public-access', role: 'viewer' };
-            return next();
-          }
           return res.status(401).json({
             success: false,
             error: 'Invalid token',

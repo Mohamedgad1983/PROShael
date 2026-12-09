@@ -49,7 +49,10 @@ export const validateFinancialOperation = async (userId, operation, resourceId =
   try {
     // Get user details
     const { rows } = await query(
-      'SELECT id, role, status, permissions, full_name FROM users WHERE id = $1',
+      `SELECT id, role, status, permissions,
+              COALESCE(full_name_ar, full_name_en) AS full_name
+         FROM users
+        WHERE id = $1`,
       [userId]
     );
     const user = rows[0];

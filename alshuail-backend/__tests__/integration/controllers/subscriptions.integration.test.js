@@ -7,7 +7,7 @@ import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import request from 'supertest';
 import express from 'express';
 import subscriptionRoutes from '../../../src/routes/subscriptionRoutes.js';
-import { testDb, tokenFactory, testConnection, dbOps } from '../../helpers/testDatabase.js';
+import { tokenFactory, testConnection, dbOps } from '../../helpers/testDatabase.js';
 
 // Create Express app for testing
 const app = express();

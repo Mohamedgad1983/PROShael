@@ -30,12 +30,13 @@ export const getFullTree = async (req, res) => {
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
-    const { rows: members } = await query(`SELECT * FROM members ${whereClause}`, params);
+    const { rows: members } = await query(`SELECT * FROM family_tree_directory ${whereClause}`, params);
 
     // Get member photos separately
     const memberIds = members.map(m => m.id);
     let memberPhotos = [];
-    if (memberIds.length > 0) {
+    const { rows: photoTables } = await query("SELECT to_regclass('public.member_photos') AS table_name");
+    if (memberIds.length > 0 && photoTables[0]?.table_name) {
       const { rows: photos } = await query(
         'SELECT member_id, photo_url FROM member_photos WHERE member_id = ANY($1)',
         [memberIds]
@@ -48,7 +49,7 @@ export const getFullTree = async (req, res) => {
     // Add photo URL to member object
     const membersWithPhotos = members.map(member => ({
       ...member,
-      photo_url: photoMap[member.id] || null
+      photo_url: photoMap[member.id] || member.photo_url || null
     }));
 
     // Generate tree structure
@@ -61,7 +62,8 @@ export const getFullTree = async (req, res) => {
       success: true,
       data: {
         tree: treeData,
-        total_members: members.length,
+        total_members: members.filter(member => member.membership_type !== 'tree_only').length,
+        total_tree_people: members.length,
         generations: stats
       }
     });
@@ -84,7 +86,7 @@ export const getMemberRelationships = async (req, res) => {
 
     // Get all members for relationship calculation
     const { rows: allMembers } = await query(
-      'SELECT * FROM members WHERE is_active = true'
+      'SELECT * FROM family_tree_directory WHERE is_active = true'
     );
 
     const { memberMap } = buildTreeStructure(allMembers);
@@ -199,7 +201,7 @@ export const searchMembers = async (req, res) => {
     const { rows: members } = await query(
       `SELECT m.id, m.member_id, m.full_name_ar, m.full_name_en, m.phone,
               fb.id AS branch_id, fb.branch_name
-       FROM members m
+       FROM family_tree_directory m
        LEFT JOIN family_branches fb ON m.family_branch_id = fb.id
        WHERE m.is_active = true
          AND (m.full_name_ar ILIKE $1 OR m.full_name_en ILIKE $1 OR m.member_id ILIKE $1)
@@ -240,15 +242,19 @@ export const searchMembers = async (req, res) => {
  */
 export const getTreeStats = async (req, res) => {
   try {
-    // Total members
-    const { rows: countRows } = await query(
-      "SELECT COUNT(*)::int AS count FROM members WHERE is_active = true"
-    );
-    const totalMembers = countRows[0].count;
+    // Fund membership is counted from members, never from the tree directory.
+    // The directory also contains ancestors, spouses and non-subscribing children.
+    const { rows: countRows } = await query(`
+      SELECT COUNT(*)::int AS total_members,
+        COUNT(*) FILTER (WHERE is_active=true AND membership_status='active')::int AS active_members,
+        COUNT(*) FILTER (WHERE membership_status IN ('pending','pending_approval'))::int AS pending_members
+      FROM members WHERE deleted_at IS NULL
+    `);
+    const counts = countRows[0];
 
     // Get all members for generation stats
     const { rows: members } = await query(
-      "SELECT id, generation_level FROM members WHERE is_active = true"
+      "SELECT id, generation_level FROM family_tree_directory WHERE is_active = true"
     );
 
     const generationStats = getGenerationStats(members);
@@ -256,7 +262,11 @@ export const getTreeStats = async (req, res) => {
     res.json({
       success: true,
       data: {
-        total_members: totalMembers || 0,
+        total_members: counts.total_members,
+        totalMembers: counts.total_members,
+        activeMembers: counts.active_members,
+        pendingApprovals: counts.pending_members,
+        total_tree_people: members.length,
         generations: generationStats
       }
     });
@@ -290,7 +300,7 @@ export const getVisualization = async (req, res) => {
               m.phone, m.parent_member_id, m.spouse_id, m.generation_level,
               m.gender, m.is_active, m.current_balance,
               mp.photo_url
-       FROM members m
+       FROM family_tree_directory m
        LEFT JOIN member_photos mp ON m.id = mp.member_id
        WHERE m.is_active = true`
     );

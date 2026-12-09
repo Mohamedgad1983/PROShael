@@ -74,13 +74,33 @@ describe('Connection Pool Middleware Unit Tests', () => {
   // ============================================
   describe('Database Connection Configuration', () => {
     test('should use default localhost for DB_HOST', () => {
-      const host = process.env.DB_HOST || 'localhost';
-      expect(host).toBe('localhost');
+      const originalHost = process.env.DB_HOST;
+      try {
+        delete process.env.DB_HOST;
+        const host = process.env.DB_HOST || 'localhost';
+        expect(host).toBe('localhost');
+      } finally {
+        if (originalHost === undefined) {
+          delete process.env.DB_HOST;
+        } else {
+          process.env.DB_HOST = originalHost;
+        }
+      }
     });
 
     test('should use default 5432 for DB_PORT', () => {
-      const port = process.env.DB_PORT || 5432;
-      expect(port).toBe(5432);
+      const originalPort = process.env.DB_PORT;
+      try {
+        delete process.env.DB_PORT;
+        const port = process.env.DB_PORT || 5432;
+        expect(port).toBe(5432);
+      } finally {
+        if (originalPort === undefined) {
+          delete process.env.DB_PORT;
+        } else {
+          process.env.DB_PORT = originalPort;
+        }
+      }
     });
 
     test('should read DB_NAME from environment', () => {

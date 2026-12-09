@@ -430,7 +430,8 @@ export const updateExpense = async (req, res) => {
     const validation = await validateFinancialOperation(userId, 'expense_update', expenseId);
     if (!validation.valid) {
       logFinancialAccess(userId, 'DENIED', 'expense_update', userRole, { expense_id: expenseId, reason: validation.reason }, req.ip).catch(() => {});
-      return res.status(403).json({ success: false, error: validation.reason, code: validation.code });
+      const statusCode = validation.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
+      return res.status(statusCode).json({ success: false, error: validation.reason, code: validation.code });
     }
 
     const { rows: fetchRows } = await query(
@@ -497,7 +498,8 @@ export const getExpenseById = async (req, res) => {
     const validation = await validateFinancialOperation(userId, 'expense_view', expenseId);
     if (!validation.valid) {
       logFinancialAccess(userId, 'DENIED', 'expense_view_single', userRole, { expense_id: expenseId }, req.ip).catch(() => {});
-      return res.status(403).json({ success: false, error: validation.reason, code: validation.code });
+      const statusCode = validation.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
+      return res.status(statusCode).json({ success: false, error: validation.reason, code: validation.code });
     }
 
     const { rows: expenseRows } = await query(

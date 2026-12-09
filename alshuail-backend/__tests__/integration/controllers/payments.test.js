@@ -51,7 +51,7 @@ const createFinancialManagerToken = () => {
 };
 
 // Helper to create member token with custom ID
-const createMemberToken = (memberId = 'member-test-id') => {
+const createMemberToken = (memberId = '00000000-0000-4000-8000-000000000101') => {
   return jwt.sign(
     { id: memberId, role: 'member', phone: '0555555555', membershipNumber: 'SH-12345' },
     JWT_SECRET,
@@ -380,7 +380,7 @@ describe('Payments Controller Integration Tests', () => {
       const memberToken = createMemberToken();
 
       const response = await request(app)
-        .get('/api/payments/receipt/test-payment-id')
+        .get('/api/payments/receipt/00000000-0000-4000-8000-000000000401')
         .query({ format: 'pdf', language: 'ar' })
         .set('Authorization', `Bearer ${memberToken}`);
 

@@ -10,7 +10,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query } from '../services/database.js';
-import { sendWhatsAppOTP } from '../services/whatsappOtpService.js';
+import { sendOtpSms, isLoginSmsEnabled } from '../services/smsProviderService.js';
 import { generateSecureOTP } from '../utils/secureOtp.js';
 import { log } from '../utils/logger.js';
 import {
@@ -413,6 +413,10 @@ export const requestOTP = async (req, res) => {
             });
         }
 
+        if (!isLoginSmsEnabled()) {
+            return res.status(503).json({ success: false, message: 'خدمة رمز التحقق غير متاحة حالياً' });
+        }
+
         // OWASP: Always apply rate limiting regardless of phone existence
         // Check for existing unexpired OTP - rate limiting
         const { rows: existingOTP } = await query(
@@ -448,7 +452,7 @@ export const requestOTP = async (req, res) => {
             // Return success response (but don't actually send OTP)
             return res.json({
                 success: true,
-                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق إلى WhatsApp',
+                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق برسالة نصية',
                 expiresInMinutes: OTP_EXPIRY_MINUTES
             });
         }
@@ -458,7 +462,7 @@ export const requestOTP = async (req, res) => {
             // OWASP: Return same message even for inactive accounts
             return res.json({
                 success: true,
-                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق إلى WhatsApp',
+                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق برسالة نصية',
                 expiresInMinutes: OTP_EXPIRY_MINUTES
             });
         }
@@ -475,15 +479,18 @@ export const requestOTP = async (req, res) => {
             [member.id, phone, otpHash, expiresAt.toISOString()]
         );
 
-        // Send OTP via WhatsApp
-        const whatsappResult = await sendWhatsAppOTP(phone, otp, member.full_name_ar);
-
-        if (!whatsappResult.success) {
-            log.error('WhatsApp OTP send failed', { error: whatsappResult.error });
-            // OWASP: Don't reveal WhatsApp failure to user
+        try {
+            await sendOtpSms({
+                phoneE164: `+${normalizePhone(phone)}`,
+                code: otp,
+                purpose: purpose === 'password_reset' ? purpose : 'login',
+                expiresInSeconds: OTP_EXPIRY_MINUTES * 60
+            });
+        } catch (error) {
+            log.error('OTP SMS delivery failed', { code: error.code });
             return res.json({
                 success: true,
-                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق إلى WhatsApp',
+                message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق برسالة نصية',
                 expiresInMinutes: OTP_EXPIRY_MINUTES
             });
         }
@@ -499,7 +506,7 @@ export const requestOTP = async (req, res) => {
         // OWASP: Use consistent message
         res.json({
             success: true,
-            message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق إلى WhatsApp',
+            message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق برسالة نصية',
             expiresInMinutes: OTP_EXPIRY_MINUTES
         });
 

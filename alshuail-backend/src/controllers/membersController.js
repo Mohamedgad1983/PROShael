@@ -1,3 +1,4 @@
+import { subscriptionSinceAddition } from '../services/newMemberSubscriptionPolicy.js';
 import { query } from '../services/database.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -6,13 +7,14 @@ import { sanitizeSearchTerm, sanitizeNumber, sanitizeBoolean, sanitizePhone } fr
 import { log } from '../utils/logger.js';
 import { config } from '../config/env.js';
 import { generateTemporaryPassword } from '../utils/passwordPolicy.js';
+import { SUBSCRIPTION_POLICY, toFiniteAmount } from '../constants/subscriptionPolicy.js';
 
 // Financial calculation constants for 5-year subscription (2021-2025)
 const SUBSCRIPTION_CONFIG = {
-  ANNUAL_FEE: 600,           // 600 SAR per year
-  TOTAL_EXPECTED: 3000,      // 3000 SAR total over 5 years
-  START_YEAR: 2021,
-  END_YEAR: 2025
+  ANNUAL_FEE: SUBSCRIPTION_POLICY.ANNUAL_FEE,
+  TOTAL_EXPECTED: SUBSCRIPTION_POLICY.MAX_BALANCE,
+  START_YEAR: SUBSCRIPTION_POLICY.START_YEAR,
+  END_YEAR: SUBSCRIPTION_POLICY.END_YEAR
 };
 
 // Calculate expected payment based on current date
@@ -38,14 +40,17 @@ const calculateExpectedPayment = () => {
 
 // Transform member data to match frontend expected field names with correct financial calculations
 const transformMemberForFrontend = (member) => {
-  const expectedByNow = calculateExpectedPayment();
-  const currentPaid = parseFloat(member.current_balance) || parseFloat(member.total_paid) || 0;
+  const expectedByNow = subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? calculateExpectedPayment();
+  const currentPaid = Math.min(
+    SUBSCRIPTION_POLICY.MAX_BALANCE,
+    toFiniteAmount(member.current_balance)
+  );
 
   // Calculate arrears (what they should have paid minus what they actually paid)
   const arrears = Math.max(0, expectedByNow - currentPaid);
 
   // Calculate remaining balance to reach full subscription
-  const requiredRemaining = Math.max(0, SUBSCRIPTION_CONFIG.TOTAL_EXPECTED - currentPaid);
+  const requiredRemaining = Math.max(0, expectedByNow - currentPaid);
 
   // Determine financial status based on payment compliance
   let financialStatus;
@@ -80,7 +85,7 @@ const transformMemberForFrontend = (member) => {
     required_balance: requiredRemaining,
     total_paid: currentPaid,
     arrears: arrears,
-    expected_total: SUBSCRIPTION_CONFIG.TOTAL_EXPECTED,
+    expected_total: expectedByNow,
     expected_by_now: expectedByNow,
     // Financial status
     financial_status: financialStatus,
@@ -220,10 +225,10 @@ export const createMember = async (req, res) => {
       });
     }
 
-    // Generate membership number if not provided
-    if (!memberData.membership_number) {
-      memberData.membership_number = `SH-${  Date.now().toString().slice(-8)}`;
-    }
+    // The database allocates sequential numbers atomically for every creation path.
+    // Ignore obsolete SH/FT identifiers sent by older clients.
+    memberData.membership_number = /^[1-9][0-9]{4,8}$/.test(String(memberData.membership_number || ''))
+      ? String(memberData.membership_number) : null;
 
     const temporaryPassword = generateTemporaryPassword();
     const temporaryPasswordHash = await bcrypt.hash(temporaryPassword, 12);
@@ -645,8 +650,8 @@ export const addMemberManually = async (req, res) => {
       });
     }
 
-    // Generate membership number if not provided
-    const finalMembershipNumber = membership_number || `SH-${Math.floor(10000 + Math.random() * 90000)}`;
+    const finalMembershipNumber = /^[1-9][0-9]{4,8}$/.test(String(membership_number || ''))
+      ? String(membership_number) : null;
 
     // Check if phone number already exists
     const { rows: existingRows } = await query(
@@ -820,7 +825,7 @@ export const getMemberBalance = async (req, res) => {
       ? parseFloat(member.current_balance)
       : totalPaid;
 
-    const minimumBalance = 1000;
+    const minimumBalance = SUBSCRIPTION_POLICY.MAX_BALANCE;
     const remainingBalance = Math.max(0, minimumBalance - currentBalance);
 
     res.json({
@@ -1132,7 +1137,7 @@ export const searchMembers = async (req, res) => {
     // Search by membership_number, full_name, or phone
     // Using ILIKE for case-insensitive partial matching
     const { rows: members } = await query(
-      `SELECT id, membership_number, full_name, phone, current_balance, balance, total_paid, membership_status
+      `SELECT id, membership_number, full_name, phone, current_balance, balance, total_paid, membership_status, subscription_started_on
        FROM members
        WHERE (membership_number ILIKE $1 OR full_name ILIKE $1 OR phone ILIKE $1)
          AND membership_status = 'active'
@@ -1142,8 +1147,11 @@ export const searchMembers = async (req, res) => {
 
     // Transform results to expected format
     const transformedMembers = (members || []).map(member => {
-      const balance = parseFloat(member.current_balance) || parseFloat(member.balance) || parseFloat(member.total_paid) || 0;
-      const expectedByNow = calculateExpectedPayment();
+      const balance = Math.min(
+        SUBSCRIPTION_POLICY.MAX_BALANCE,
+        toFiniteAmount(member.current_balance)
+      );
+      const expectedByNow = subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? calculateExpectedPayment();
 
       return {
         id: member.id,

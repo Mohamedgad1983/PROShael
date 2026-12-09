@@ -6,6 +6,7 @@ import { log } from '../utils/logger.js';
 import { setAuthCookie, clearAuthCookie } from '../middleware/cookie-auth.js';
 import { config } from '../config/env.js';
 import { LEGACY_DEFAULT_PASSWORD } from '../utils/passwordPolicy.js';
+import { loginWithFaceId } from '../controllers/passwordAuth.controller.js';
 
 const router = express.Router();
 
@@ -159,11 +160,18 @@ async function fetchPrimaryRole(userId) {
       return null;
     }
 
-    // Return role with Arabic name and permissions
+    const trustedRole = typeof user.role === 'string' ? user.role.trim() : '';
+    if (!trustedRole) {
+      log.error('User has no trusted server-side role', { userId });
+      return null;
+    }
+
+    // Return only the role stored by the server. Request data must never
+    // influence the privilege claims placed into an authentication token.
     return {
-      name: user.role || 'admin',
-      displayName: getArabicRoleName(user.role || 'admin'),
-      permissions: getRolePermissions(user.role || 'admin')
+      name: trustedRole,
+      displayName: getArabicRoleName(trustedRole),
+      permissions: getRolePermissions(trustedRole)
     };
   } catch (error) {
     log.error('Error fetching user role', { error: error.message, userId });
@@ -171,7 +179,7 @@ async function fetchPrimaryRole(userId) {
   }
 }
 
-async function authenticateAdmin(identifier, password, requestedRole = null) {
+async function authenticateAdmin(identifier, password) {
   let user; // Declare outside try block to avoid scoping error
   const isEmail = identifier && identifier.includes('@');
 
@@ -268,27 +276,13 @@ async function authenticateAdmin(identifier, password, requestedRole = null) {
     };
   }
 
-  // For phone-based login with requestedRole, use that role directly
-  // For email-based login, fetch from database
-  let roleInfo;
-  if (requestedRole && !isEmail) {
-    // Use the requested role for phone-based admin login
-    roleInfo = {
-      name: requestedRole,
-      displayName: getArabicRoleName(requestedRole),
-      permissions: getRolePermissions(requestedRole)
+  const roleInfo = await fetchPrimaryRole(user.id);
+  if (!roleInfo) {
+    return {
+      ok: false,
+      status: 403,
+      message: 'لم يتم تحديد الصلاحيات المطلوبة'
     };
-  } else {
-    // Fetch role from database for email-based login
-    const role = await fetchPrimaryRole(user.id);
-    if (!role) {
-      return {
-        ok: false,
-        status: 403,
-        message: 'لم يتم تحديد الصلاحيات المطلوبة'
-      };
-    }
-    roleInfo = role;
   }
 
   const tokenPayload = {
@@ -551,7 +545,7 @@ async function handleMemberLogin(req, res) {
 
 router.post('/login', async (req, res) => {
   try {
-    const { email, phone, password, role } = req.body;
+    const { email, phone, password } = req.body;
     const identifier = email || phone;
 
     if (!identifier || !password) {
@@ -561,7 +555,7 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    const result = await authenticateAdmin(identifier, password, role);
+    const result = await authenticateAdmin(identifier, password);
 
     if (!result.ok) {
       return res.status(result.status).json({
@@ -863,82 +857,15 @@ router.post('/refresh', async (req, res) => {
 });
 
 
-// Biometric login endpoint - for quick re-authentication after local biometric verification
-router.post('/biometric-login', async (req, res) => {
-  try {
-    const { user_id, member_id } = req.body;
-    const memberId = user_id || member_id;
-
-    if (!memberId) {
-      return res.status(400).json({
-        success: false,
-        error: 'معرف المستخدم مطلوب',
-        message_en: 'User ID is required'
-      });
-    }
-
-    // Look up the member
-    const result = await query(
-      'SELECT id, membership_number, full_name_ar, full_name_en, phone, branch_name, current_balance, membership_status, profile_image_url FROM members WHERE id = $1',
-      [memberId]
-    );
-
-    const member = result.rows[0];
-
-    if (!member) {
-      return res.status(404).json({
-        success: false,
-        error: 'المستخدم غير موجود',
-        message_en: 'User not found'
-      });
-    }
-
-    // Check if member is active
-    if (member.membership_status !== 'active') {
-      return res.status(403).json({
-        success: false,
-        error: 'عضويتك غير نشطة',
-        message_en: 'Your membership is not active'
-      });
-    }
-
-    // Generate token
-    const tokenPayload = {
-      id: member.id,
-      phone: member.phone,
-      role: 'member',
-      membershipNumber: member.membership_number,
-      fullName: member.full_name_ar || member.full_name_en
-    };
-
-    const token = signToken(tokenPayload, { expiresIn: MEMBER_TOKEN_TTL });
-    setAuthCookie(res, token);
-
-    return res.json({
-      success: true,
-      token,
-      user: {
-        id: member.id,
-        membership_id: member.membership_number,
-        full_name_ar: member.full_name_ar,
-        full_name_en: member.full_name_en,
-        name: member.full_name_ar || member.full_name_en,
-        phone: member.phone,
-        branch_name: member.branch_name,
-        balance: member.current_balance || 0,
-        status: member.membership_status,
-        profile_image: member.profile_image_url
-      },
-      message: 'تم تسجيل الدخول بنجاح'
-    });
-  } catch (error) {
-    log.error('Biometric login error', { error: error.message });
-    return res.status(500).json({
-      success: false,
-      error: 'خطأ في تسجيل الدخول',
-      message_en: 'Login error'
-    });
-  }
+// Backwards-compatible alias for the trusted Face ID flow. Local biometric
+// success is not proof to the server; a stored per-member Face ID token is.
+router.post('/biometric-login', (req, res, next) => {
+  const body = req.body || {};
+  req.body = {
+    ...body,
+    memberId: body.memberId || body.user_id || body.member_id
+  };
+  return loginWithFaceId(req, res, next);
 });
 
 // Logout endpoint to clear auth cookie

@@ -1,7 +1,7 @@
 /**
  * OTP Authentication Routes
  * 
- * Handles WhatsApp OTP sending and verification
+ * Handles SMS OTP sending and verification
  * for mobile app authentication
  * 
  * Endpoints:
@@ -19,7 +19,7 @@ import crypto from 'crypto';
 import { query } from '../services/database.js';
 import { config } from '../config/env.js';
 import { log } from '../utils/logger.js';
-import * as ultramsgService from '../services/ultramsgService.js';
+import { sendOtpSms, isLoginSmsEnabled } from '../services/smsProviderService.js';
 
 const router = express.Router();
 
@@ -35,6 +35,19 @@ const OTP_RESEND_COOLDOWN_SECONDS = 60;
 // Test mode is never enabled in production, even if USE_TEST_OTP is set.
 const TEST_OTP = '123456';
 const USE_TEST_OTP = !config.isProduction && (config.isDevelopment || config.isTest || process.env.USE_TEST_OTP === 'true');
+
+async function sendLoginCode(phone, code) {
+  if (USE_TEST_OTP) { return true; }
+  try {
+    const result = await sendOtpSms({
+      phoneE164: `+${phone}`, code, purpose: 'login', expiresInSeconds: OTP_EXPIRY_MINUTES * 60
+    });
+    return result.success;
+  } catch (error) {
+    log.error('Login SMS delivery failed', { code: error.code });
+    return false;
+  }
+}
 
 /**
  * Generate secure random OTP
@@ -66,7 +79,7 @@ function normalizePhone(phone) {
     clean = `966${clean.substring(1)}`;
   }
   // Handle Kuwait numbers
-  else if (clean.startsWith('9') && clean.length === 8) {
+  else if (/^[569]\d{7}$/.test(clean)) {
     clean = `965${clean}`;
   }
   // Handle numbers starting with 00
@@ -94,7 +107,7 @@ function storeOTP(phone, otp) {
   
   // Auto-cleanup after expiry
   setTimeout(() => {
-    otpStore.delete(phone);
+    if (otpStore.get(phone)?.expiresAt === expiresAt) { otpStore.delete(phone); }
   }, OTP_EXPIRY_MINUTES * 60 * 1000 + 1000);
 }
 
@@ -175,6 +188,11 @@ async function findMemberByPhone(phone) {
  * POST /api/otp/send
  * Send OTP to phone number
  */
+router.post(['/send', '/resend'], (req, res, next) => {
+  if (USE_TEST_OTP || isLoginSmsEnabled()) { return next(); }
+  return res.status(503).json({ success: false, message: 'خدمة رمز التحقق غير متاحة حالياً' });
+});
+
 router.post('/send', async (req, res) => {
   try {
     const { phone } = req.body;
@@ -230,26 +248,10 @@ router.post('/send', async (req, res) => {
       });
     }
 
-    // Generate and store OTP
     const otp = generateOTP();
     storeOTP(normalizedPhone, otp);
-
-    // Send OTP via WhatsApp
-    let sendResult = { success: false };
-
-    if (ultramsgService.isConfigured()) {
-      sendResult = await ultramsgService.sendOTP(normalizedPhone, otp);
-    }
-
-    // In development or if WhatsApp fails, still allow login with test OTP
-    if (!sendResult.success && USE_TEST_OTP) {
-      log.warn('⚠️ WhatsApp not configured - using test OTP mode');
-      sendResult = { success: true, testMode: true };
-    }
-
-    if (!sendResult.success && !USE_TEST_OTP) {
-      log.error('📱 WhatsApp send failed', { phone: normalizedPhone });
-      // OWASP: Don't reveal WhatsApp failure
+    if (!await sendLoginCode(normalizedPhone, otp)) {
+      if (otpStore.get(normalizedPhone)?.otp === otp) { otpStore.delete(normalizedPhone); }
       return res.json({
         success: true,
         message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق',
@@ -413,8 +415,6 @@ router.post('/resend', async (req, res) => {
       }
     }
     
-    // Delete old OTP and generate new
-    otpStore.delete(normalizedPhone);
 
     // Check member exists - but don't reveal to user
     const member = await findMemberByPhone(normalizedPhone);
@@ -430,28 +430,17 @@ router.post('/resend', async (req, res) => {
       });
     }
     
-    // Generate new OTP
     const otp = generateOTP();
     storeOTP(normalizedPhone, otp);
-    
-    // Send via WhatsApp
-    let sendResult = { success: false };
-    
-    if (ultramsgService.isConfigured()) {
-      sendResult = await ultramsgService.sendOTP(normalizedPhone, otp);
-    }
-    
-    if (!sendResult.success && USE_TEST_OTP) {
-      sendResult = { success: true, testMode: true };
-    }
-    
-    if (!sendResult.success && !USE_TEST_OTP) {
-      return res.status(500).json({
-        success: false,
-        message: 'فشل إعادة إرسال رمز التحقق'
+    if (!await sendLoginCode(normalizedPhone, otp)) {
+      if (otpStore.get(normalizedPhone)?.otp === otp) { otpStore.delete(normalizedPhone); }
+      return res.json({
+        success: true,
+        message: 'إذا كان رقم الجوال مسجلاً، سيتم إرسال رمز التحقق',
+        expiresIn: OTP_EXPIRY_MINUTES * 60
       });
     }
-    
+
     return res.json({
       success: true,
       message: 'تم إعادة إرسال رمز التحقق',
@@ -470,15 +459,15 @@ router.post('/resend', async (req, res) => {
 
 /**
  * GET /api/otp/status
- * Check WhatsApp service status (admin only)
+ * Check SMS service status (admin only)
  */
 router.get('/status', async (req, res) => {
   try {
-    const status = await ultramsgService.getStatus();
+    const status = { configured: isLoginSmsEnabled() };
     
     return res.json({
       success: true,
-      whatsapp: status,
+      sms: status,
       testMode: USE_TEST_OTP
     });
     

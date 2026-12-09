@@ -14,7 +14,9 @@ import {
   getNotificationSummary,
   markNotificationAsRead,
   markAllNotificationsAsRead,
-  deleteNotification
+  deleteNotification,
+  getNotificationPreferences,
+  updateNotificationPreferences
 } from '../controllers/notificationController.js';
 
 const router = express.Router();
@@ -33,6 +35,8 @@ router.get('/search', authenticate, searchMembers);
 // Enhanced Notification Routes (using new notificationController)
 router.get('/notifications', authenticate, getMemberNotifications);
 router.get('/notifications/summary', authenticate, getNotificationSummary);
+router.get('/notifications/preferences', authenticate, getNotificationPreferences);
+router.put('/notifications/preferences', authenticate, updateNotificationPreferences);
 router.put('/notifications/:id/read', authenticate, markNotificationAsRead);
 router.put('/notifications/read-all', authenticate, markAllNotificationsAsRead);
 router.delete('/notifications/:id', authenticate, deleteNotification);

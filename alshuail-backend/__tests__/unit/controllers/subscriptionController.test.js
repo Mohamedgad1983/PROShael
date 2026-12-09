@@ -12,6 +12,7 @@ const mockClient = {
   release: jest.fn()
 };
 const mockGetClient = jest.fn(async () => mockClient);
+const MEMBER_ID = '11111111-1111-4111-8111-111111111111';
 
 jest.unstable_mockModule('../../../src/services/database.js', () => ({
   query: mockQuery,
@@ -39,7 +40,7 @@ const {
 } = await import('../../../src/controllers/subscriptionController.js');
 
 const createMockRequest = (overrides = {}) => ({
-  user: { id: 'admin-1', user_id: 'admin-user', member_id: 'member-1', phone: '0500000000', role: 'admin' },
+  user: { id: 'admin-1', user_id: 'admin-user', member_id: MEMBER_ID, phone: '0500000000', role: 'admin' },
   query: {},
   body: {},
   params: {},
@@ -104,7 +105,7 @@ describe('Subscription Controller Unit Tests', () => {
     test('uses member current_balance and beneficiary payments to build subscription summary', async () => {
       mockQuery
         .mockResolvedValueOnce({
-          rows: [{ id: 'member-1', phone: '0500000000', current_balance: '700', full_name_ar: 'محمد' }]
+          rows: [{ id: MEMBER_ID, phone: '0500000000', current_balance: '700', full_name_ar: 'محمد' }]
         })
         .mockResolvedValueOnce({
           rows: [{ total_paid: '600', payment_count: '2', last_payment_date: '2026-01-15' }]
@@ -119,11 +120,35 @@ describe('Subscription Controller Unit Tests', () => {
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
         success: true,
         subscription: expect.objectContaining({
-          id: 'member-1',
+          id: MEMBER_ID,
           current_balance: '700',
-          total_paid: '600',
+          total_paid: '700',
           amount_due: '2300',
           plan_name: 'اشتراك سنوي'
+        })
+      }));
+    });
+
+    test('caps legacy balances at 3,000 SAR and 60 months', async () => {
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ id: MEMBER_ID, current_balance: '15000', full_name_ar: 'محمد' }]
+        })
+        .mockResolvedValueOnce({
+          rows: [{ total_paid: '15000', payment_count: '1', last_payment_date: '2025-01-01' }]
+        })
+        .mockResolvedValueOnce({ rows: [{}] });
+
+      const res = createMockResponse();
+      await getMemberSubscription(createMockRequest(), res);
+
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        subscription: expect.objectContaining({
+          current_balance: '3000',
+          total_paid: '3000',
+          total_required: '3000',
+          months_paid_ahead: 60,
+          amount_due: '0'
         })
       }));
     });
@@ -173,14 +198,15 @@ describe('Subscription Controller Unit Tests', () => {
 
   describe('getAllSubscriptions()', () => {
     test('returns paginated subscriptions with payment balance overrides and stats', async () => {
-      const subscriptions = [
-        { member_id: 'member-1', member_name: 'محمد', current_balance: 0, status: 'overdue' }
-      ];
+      const subscriptions = [{
+        member_id: 'member-1', member_name: 'محمد', current_balance: 15000,
+        member_current_balance: '250', status: 'overdue'
+      }];
       mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '1' }] })
         .mockResolvedValueOnce({ rows: subscriptions })
-        .mockResolvedValueOnce({ rows: [{ member_id: 'member-1', real_balance: '250' }] })
-        .mockResolvedValueOnce({ rows: [{ status: 'active' }, { status: 'overdue' }] });
+        .mockResolvedValueOnce({
+          rows: [{ member_current_balance: '3000' }, { member_current_balance: '250' }]
+        });
 
       const res = createMockResponse();
       await getAllSubscriptions(createMockRequest({
@@ -207,9 +233,9 @@ describe('Subscription Controller Unit Tests', () => {
     test('calculates dashboard stats from subscription overview rows', async () => {
       mockQuery.mockResolvedValueOnce({
         rows: [
-          { status: 'active', amount_due: 0, months_paid_ahead: 4 },
-          { status: 'overdue', amount_due: 100, months_paid_ahead: 0 },
-          { status: 'overdue', months_paid_ahead: 1 }
+          { member_current_balance: '3000' },
+          { member_current_balance: '100' },
+          { member_current_balance: '50' }
         ]
       });
 
@@ -222,8 +248,8 @@ describe('Subscription Controller Unit Tests', () => {
         active: 1,
         overdue: 2,
         monthly_revenue: 150,
-        overdue_amount: 150,
-        avg_months_ahead: 1.7
+        overdue_amount: 5850,
+        avg_months_ahead: 21
       }));
     });
   });
@@ -232,8 +258,8 @@ describe('Subscription Controller Unit Tests', () => {
     test('returns overdue members and total due', async () => {
       mockQuery.mockResolvedValueOnce({
         rows: [
-          { member_id: 'member-1', amount_due: 100 },
-          { member_id: 'member-2' }
+          { member_id: 'member-1', member_current_balance: '2900' },
+          { member_id: 'member-2', member_current_balance: '2950' }
         ]
       });
 
@@ -241,14 +267,14 @@ describe('Subscription Controller Unit Tests', () => {
       await getOverdueMembers(createMockRequest(), res);
 
       expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM v_subscription_overview WHERE status = $1 ORDER BY next_payment_due ASC',
-        ['overdue']
+        expect.stringContaining('COALESCE(m.current_balance, 0) < $1'),
+        [3000]
       );
       expect(res.json).toHaveBeenCalledWith({
         success: true,
         overdue_members: [
-          { member_id: 'member-1', amount_due: 100 },
-          { member_id: 'member-2' }
+          expect.objectContaining({ member_id: 'member-1', amount_due: 100 }),
+          expect.objectContaining({ member_id: 'member-2', amount_due: 50 })
         ],
         total_due: 150
       });
@@ -303,6 +329,7 @@ describe('Subscription Controller Unit Tests', () => {
 
       mockClient.query
         .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ current_balance: '100' }] }) // member lock
         .mockResolvedValueOnce({ rows: [{ id: 'payment-1' }] }) // insert payment
         .mockResolvedValueOnce({ rows: [] }) // update subscription
         .mockResolvedValueOnce({ rows: [] }) // update member balance
@@ -336,7 +363,10 @@ describe('Subscription Controller Unit Tests', () => {
         250,
         5
       ]));
-      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE members SET balance = $1'), [250, 'member-2']);
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE members'),
+        [250, 3000, 'member-2']
+      );
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
@@ -345,6 +375,27 @@ describe('Subscription Controller Unit Tests', () => {
         months_ahead: 5,
         payment_id: 'payment-1',
         is_on_behalf: true
+      }));
+    });
+
+    test('rejects a payment that would exceed the 3,000 SAR cap', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ id: 'sub-1', member_id: 'member-1', current_balance: 2950 }] })
+        .mockResolvedValueOnce({
+          rows: [{ user_id: 'beneficiary-user', full_name: 'محمد', current_balance: 2950 }]
+        });
+
+      const res = createMockResponse();
+      await recordPayment(createMockRequest({
+        body: { member_id: 'member-1', amount: 100, months: 2 }
+      }), res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(mockGetClient).not.toHaveBeenCalled();
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        current_balance: 2950,
+        remaining_balance: 50,
+        maximum_balance: 3000
       }));
     });
 
@@ -395,7 +446,7 @@ describe('Subscription Controller Unit Tests', () => {
       });
     });
 
-    test('sends reminders and reports failures for members without user_id', async () => {
+    test('delivers member-owned reminders even without a linked user account', async () => {
       mockQuery
         .mockResolvedValueOnce({
           rows: [
@@ -413,13 +464,14 @@ describe('Subscription Controller Unit Tests', () => {
 
       expect(mockQuery).toHaveBeenNthCalledWith(1, 'SELECT id, user_id, full_name, phone FROM members WHERE id = ANY($1)', [['member-1', 'member-2']]);
       expect(mockQuery).toHaveBeenNthCalledWith(2, expect.stringContaining('INSERT INTO notifications'), expect.any(Array));
+      expect(mockQuery.mock.calls[2][1].slice(0, 2)).toEqual(['member-2', null]);
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
         success: true,
-        sent: 1,
-        failed: 1,
+        sent: 2,
+        failed: 0,
         details: expect.arrayContaining([
           expect.objectContaining({ member_id: 'member-1', status: 'sent' }),
-          expect.objectContaining({ member_id: 'member-2', status: 'failed', error: 'No user_id' })
+          expect.objectContaining({ member_id: 'member-2', status: 'sent' })
         ])
       }));
     });

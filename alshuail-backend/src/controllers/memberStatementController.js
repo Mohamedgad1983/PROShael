@@ -1,5 +1,7 @@
+import { subscriptionSinceAddition } from '../services/newMemberSubscriptionPolicy.js';
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { SUBSCRIPTION_POLICY, clampSubscriptionBalance } from '../constants/subscriptionPolicy.js';
 
 /**
  * Simple Member Statement Search Controller
@@ -69,7 +71,7 @@ export const searchMemberStatement = async (req, res) => {
         }
 
         // Calculate total
-        const total = Object.values(paymentsByYear).reduce((sum, amount) => sum + amount, 0);
+        const total = clampSubscriptionBalance(member.current_balance);
 
         return {
           id: member.id,
@@ -78,7 +80,7 @@ export const searchMemberStatement = async (req, res) => {
           phone: member.phone,
           payments: paymentsByYear,
           total,
-          status: total >= 3600 ? 'sufficient' : 'insufficient'
+          status: total >= (subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? SUBSCRIPTION_POLICY.MAX_BALANCE) ? 'sufficient' : 'insufficient'
         };
       })
     );
@@ -152,7 +154,7 @@ export const getMemberStatement = async (req, res) => {
       });
     });
 
-    const total = Object.values(paymentsByYear).reduce((sum, amount) => sum + amount, 0);
+    const total = clampSubscriptionBalance(member.current_balance);
 
     res.json({
       success: true,
@@ -167,7 +169,7 @@ export const getMemberStatement = async (req, res) => {
       statement: {
         yearly: paymentsByYear,
         total,
-        status: total >= 3600 ? 'sufficient' : 'insufficient',
+        status: total >= (subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? SUBSCRIPTION_POLICY.MAX_BALANCE) ? 'sufficient' : 'insufficient',
         details: paymentDetails
       }
     });
@@ -190,28 +192,14 @@ export const getAllMembersWithBalances = async (req, res) => {
       'SELECT * FROM members ORDER BY full_name'
     );
 
-    // Get all payments
-    const { rows: payments } = await query(
-      "SELECT payer_id, amount FROM payments WHERE status = 'paid'"
-    );
-
-    // Calculate balances
-    const balanceMap = {};
-    payments.forEach(payment => {
-      if (!balanceMap[payment.payer_id]) {
-        balanceMap[payment.payer_id] = 0;
-      }
-      balanceMap[payment.payer_id] += parseFloat(payment.amount);
-    });
-
-    // Combine members with their balances
+    // Combine members with the authoritative reconciled balance.
     const membersWithBalances = members.map(member => ({
       id: member.id,
       member_id: member.member_id,
       name: member.full_name,
       phone: member.phone,
-      balance: balanceMap[member.id] || 0,
-      status: (balanceMap[member.id] || 0) >= 3600 ? 'sufficient' : 'insufficient'
+      balance: clampSubscriptionBalance(member.current_balance),
+      status: clampSubscriptionBalance(member.current_balance) >= (subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? SUBSCRIPTION_POLICY.MAX_BALANCE) ? 'sufficient' : 'insufficient'
     }));
 
     // Calculate statistics

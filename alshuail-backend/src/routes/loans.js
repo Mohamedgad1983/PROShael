@@ -13,10 +13,12 @@
 
 import express from 'express';
 import multer from 'multer';
+import { tayseerIntakeEnabled } from '../services/tayseerIntake.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
 import {
   getEligibility,
+  prepareLegalDocument,
   listMyLoans,
   getMyLoan,
   createLoan,
@@ -50,8 +52,22 @@ const upload = multer({
 // =============================================================================
 export const memberRouter = express.Router();
 
+function keepLegacyIntakeUntilCutover(_req, res, next) {
+  if (tayseerIntakeEnabled()) {
+    return res.status(409).json({
+      success: false,
+      code: 'TAYSEER_INTAKE_MOVED',
+      error: 'تقديم الطلبات الجديدة متاح في برنامج تيسير.',
+    });
+  }
+  return next();
+}
+
 // Pre-form check — surfaces tunable settings + reason if blocked.
-memberRouter.get('/eligibility-check', authenticateToken, requireRole(['member', 'super_admin', 'admin', 'financial_manager']), getEligibility);
+memberRouter.get('/eligibility-check', authenticateToken, requireRole(['member', 'super_admin', 'admin', 'financial_manager']), keepLegacyIntakeUntilCutover, getEligibility);
+
+// Prepare an immutable declaration before the multipart request is submitted.
+memberRouter.post('/legal-document', authenticateToken, requireRole(['member', 'super_admin', 'admin', 'financial_manager']), keepLegacyIntakeUntilCutover, prepareLegalDocument);
 
 // "My loans" list and detail
 memberRouter.get('/me', authenticateToken, requireRole(['member', 'super_admin', 'admin', 'financial_manager']), listMyLoans);
@@ -62,6 +78,7 @@ memberRouter.post(
   '/',
   authenticateToken,
   requireRole(['member', 'super_admin', 'admin', 'financial_manager']),
+  keepLegacyIntakeUntilCutover,
   upload.fields([
     { name: 'id_copy', maxCount: 1 },
     { name: 'salary_certificate', maxCount: 1 },

@@ -385,8 +385,8 @@ async function logAccess(req) {
         req.user.id,
         req.user.email || null,
         req.user.role || null,
-        `${req.method} ${req.path}`,
-        `Module: ${extractModule(req.path)}`,
+        `${req.method} ${req.route?.path || req.path}`.slice(0, 50),
+        `Module: ${extractModule(req.path)}; Path: ${req.baseUrl || ''}${req.path}`,
         req.ip,
         req.headers['user-agent']
       ]
@@ -503,4 +503,3 @@ export default {
   validateRoleAssignment,
   getRoleDataFilter
 };
-

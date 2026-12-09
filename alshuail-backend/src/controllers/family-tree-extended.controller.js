@@ -21,12 +21,12 @@ export const getBranches = async (req, res) => {
     // Get member counts for each branch
     const branchesWithCounts = await Promise.all((branches || []).map(async (branch) => {
       const { rows: countRows } = await query(
-        "SELECT COUNT(*)::int AS count FROM members WHERE family_branch_id = $1 AND membership_status = 'active'",
+        "SELECT COUNT(*)::int AS count FROM members WHERE family_branch_id = $1 AND membership_status = 'active' AND is_active=true AND deleted_at IS NULL",
         [branch.id]
       );
 
       const { rows: pendingRows } = await query(
-        "SELECT COUNT(*)::int AS count FROM members WHERE family_branch_id = $1 AND membership_status = 'pending_approval'",
+        "SELECT COUNT(*)::int AS count FROM members WHERE family_branch_id = $1 AND membership_status IN ('pending','pending_approval') AND deleted_at IS NULL",
         [branch.id]
       );
 
@@ -73,7 +73,7 @@ export const getGenerations = async (req, res) => {
       `SELECT m.id, m.full_name_ar, m.full_name_en, m.generation_level, m.birth_order,
               m.date_of_birth, m.gender, m.is_alive, m.photo_url, m.family_branch_id,
               fb.id AS branch_id, fb.branch_name
-       FROM members m
+       FROM family_tree_directory m
        LEFT JOIN family_branches fb ON m.family_branch_id = fb.id
        ${whereClause}
        ORDER BY m.generation_level DESC, m.birth_order ASC`,
@@ -179,7 +179,7 @@ export const getMembers = async (req, res) => {
 
     const { rows: members } = await query(
       `SELECT m.*, fb.id AS branch_id, fb.branch_name, fb.branch_name_en
-       FROM members m
+       FROM family_tree_directory m
        LEFT JOIN family_branches fb ON m.family_branch_id = fb.id
        ${whereClause}
        ORDER BY m.full_name ASC`,
@@ -228,58 +228,20 @@ export const getRelationships = async (req, res) => {
       });
     }
 
-    // Get the member's relationships with joined member data
-    const { rows: relationships } = await query(
-      `SELECT fr.*,
-              m.id AS m_id, m.full_name_ar AS m_full_name_ar, m.full_name_en AS m_full_name_en, m.generation_level AS m_generation_level,
-              f.id AS f_id, f.full_name_ar AS f_full_name_ar, f.full_name_en AS f_full_name_en, f.generation_level AS f_generation_level,
-              mo.id AS mo_id, mo.full_name_ar AS mo_full_name_ar, mo.full_name_en AS mo_full_name_en, mo.generation_level AS mo_generation_level,
-              r.id AS r_id, r.full_name_ar AS r_full_name_ar, r.full_name_en AS r_full_name_en, r.generation_level AS r_generation_level, r.relationship_type AS r_relationship_type
-       FROM family_relationships fr
-       LEFT JOIN members m ON fr.member_id = m.id
-       LEFT JOIN members f ON fr.father_id = f.id
-       LEFT JOIN members mo ON fr.mother_id = mo.id
-       LEFT JOIN members r ON fr.related_member_id = r.id
-       WHERE fr.member_id = $1 OR fr.related_member_id = $1`,
-      [memberId]
-    );
-
-    // Build family tree structure
+    const { rows: people } = await query(
+      `SELECT id,full_name,full_name_ar,full_name_en,gender,parent_member_id,spouse_id,generation_level
+       FROM family_tree_directory WHERE is_active=true AND deleted_at IS NULL`);
+    const person = people.find(p => p.id === memberId);
+    if (!person) { return res.status(404).json({ success: false, error: 'الشخص غير موجود' }); }
+    const spouses = people.filter(p => p.spouse_id === memberId || p.id === person.spouse_id);
     const familyTree = {
       memberId,
-      parents: [],
-      children: [],
-      siblings: [],
-      spouse: null
+      parents: people.filter(p => p.id === person.parent_member_id).map(p => ({ ...p, type: p.gender === 'female' ? 'mother' : 'father' })),
+      children: people.filter(p => p.parent_member_id === memberId),
+      siblings: person.parent_member_id ? people.filter(p => p.id !== memberId && p.parent_member_id === person.parent_member_id) : [],
+      spouse: spouses[0] || null,
+      spouses
     };
-
-    (relationships || []).forEach(rel => {
-      // Reconstruct nested objects
-      const member = rel.m_id ? { id: rel.m_id, full_name_ar: rel.m_full_name_ar, full_name_en: rel.m_full_name_en, generation_level: rel.m_generation_level } : null;
-      const father = rel.f_id ? { id: rel.f_id, full_name_ar: rel.f_full_name_ar, full_name_en: rel.f_full_name_en, generation_level: rel.f_generation_level } : null;
-      const mother = rel.mo_id ? { id: rel.mo_id, full_name_ar: rel.mo_full_name_ar, full_name_en: rel.mo_full_name_en, generation_level: rel.mo_generation_level } : null;
-      const related = rel.r_id ? { id: rel.r_id, full_name_ar: rel.r_full_name_ar, full_name_en: rel.r_full_name_en, generation_level: rel.r_generation_level, relationship_type: rel.r_relationship_type } : null;
-
-      if (rel.member_id === memberId) {
-        if (father) { familyTree.parents.push({ ...father, type: 'father' }); }
-        if (mother) { familyTree.parents.push({ ...mother, type: 'mother' }); }
-      }
-
-      if (rel.relationship_type === 'child' && rel.member_id === memberId) {
-        familyTree.children.push(related);
-      }
-
-      if (rel.relationship_type === 'sibling') {
-        const sibling = rel.member_id === memberId ? related : member;
-        if (sibling && sibling.id !== memberId) {
-          familyTree.siblings.push(sibling);
-        }
-      }
-
-      if (rel.relationship_type === 'spouse') {
-        familyTree.spouse = rel.member_id === memberId ? related : member;
-      }
-    });
 
     res.json({
       success: true,

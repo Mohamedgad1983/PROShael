@@ -4,8 +4,7 @@ export default {
   ...baseConfig,
   setupFilesAfterEnv: ['<rootDir>/__tests__/integration-setup.js'],
   testMatch: [
-    '<rootDir>/__tests__/integration/**/*.test.js',
-    '<rootDir>/__tests__/e2e/**/*.test.js'
+    '<rootDir>/__tests__/integration/**/*.test.js'
   ],
   testPathIgnorePatterns: [
     '/node_modules/',

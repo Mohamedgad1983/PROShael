@@ -3,8 +3,8 @@
  * Phase 6 Step 1: Complete test coverage for crisis management
  *
  * Coverage:
- * - GET /api/crisis/dashboard (1 test - public access)
- * - POST /api/crisis/update-balance (1 test - balance updates)
+ * - GET /api/crisis/dashboard (1 test - authenticated admin boundary)
+ * - POST /api/crisis/update-balance (1 test - authenticated financial boundary)
  *
  * Total: 2 integration tests
  */
@@ -30,30 +30,17 @@ app.use('/api/crisis', crisisRoutes);
 describe('Crisis Controller Integration Tests', () => {
 
   describe('GET /api/crisis/dashboard - Get Crisis Dashboard', () => {
-    it('should return crisis dashboard data (public endpoint)', async () => {
+    it('should reject unauthenticated dashboard access', async () => {
       const response = await request(app)
         .get('/api/crisis/dashboard');
 
-      // Public endpoint - accept success or server error
-      expect([200, 500]).toContain(response.status);
-
-      if (response.status === 200) {
-        expect(response.body).toBeDefined();
-
-        // Dashboard should have member data or statistics
-        if (response.body.members) {
-          expect(Array.isArray(response.body.members)).toBe(true);
-        }
-
-        if (response.body.stats) {
-          expect(response.body.stats).toBeDefined();
-        }
-      }
+      expect(response.status).toBe(401);
+      expect(response.body.success).toBe(false);
     });
   });
 
   describe('POST /api/crisis/update-balance - Update Member Balance', () => {
-    it('should accept balance update request', async () => {
+    it('should reject an unauthenticated balance mutation before controller access', async () => {
       const response = await request(app)
         .post('/api/crisis/update-balance')
         .send({
@@ -62,12 +49,8 @@ describe('Crisis Controller Integration Tests', () => {
           transaction_type: 'payment'
         });
 
-      // Accept success, validation error, not found, or server error
-      expect([200, 201, 400, 404, 500]).toContain(response.status);
-
-      if (response.status === 200 || response.status === 201) {
-        expect(response.body).toBeDefined();
-      }
+      expect(response.status).toBe(401);
+      expect(response.body.success).toBe(false);
     });
   });
 });

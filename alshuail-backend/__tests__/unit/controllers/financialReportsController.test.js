@@ -762,9 +762,9 @@ describe('Financial Reports Controller Unit Tests', () => {
       );
     });
 
-    test('should support annual period', async () => {
+    test('should support yearly period', async () => {
       const req = createMockRequest({
-        query: { period: 'annual', year: 2024 }
+        query: { period: 'yearly', year: 2024 }
       });
       const res = createMockResponse();
 

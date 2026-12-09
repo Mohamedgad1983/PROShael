@@ -90,11 +90,10 @@ describe('Expenses Controller Integration Tests', () => {
       // Can return 200 or 500 (if database view is missing)
       expect([200, 500]).toContain(response.status);
       if (response.status === 200) {
-        // Response structure: {data: {expenses: [...], metadata: {...}, total_amount, total_count}}
         expect(response.body.data).toHaveProperty('expenses');
-        expect(response.body.data).toHaveProperty('total_amount');
-        expect(response.body.data).toHaveProperty('total_count');
-        expect(response.body.data).toHaveProperty('metadata');
+        expect(response.body.data).toHaveProperty('summary');
+        expect(response.body.data.summary).toHaveProperty('total_expenses');
+        expect(response.body).toHaveProperty('pagination');
       }
     });
 

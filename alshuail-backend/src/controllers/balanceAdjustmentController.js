@@ -21,12 +21,16 @@
 
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import {
+  SUBSCRIPTION_POLICY,
+  clampSubscriptionBalance,
+  subscriptionMonthsFromBalance,
+  subscriptionStatusFromBalance
+} from '../constants/subscriptionPolicy.js';
 
 // Business constants
-const MONTHLY_SUBSCRIPTION = 50;
-const MAX_BALANCE = 3600; // 72 months max (6 years × 600 SAR)
-const CURRENT_YEAR = new Date().getFullYear();
-const MIN_ADJUSTMENT_YEAR = CURRENT_YEAR - 5; // Allow adjustments for past 5 years
+const MIN_ADJUSTMENT_YEAR = SUBSCRIPTION_POLICY.START_YEAR;
+const MAX_ADJUSTMENT_YEAR = SUBSCRIPTION_POLICY.END_YEAR;
 
 /**
  * Adjust member balance with audit trail
@@ -79,11 +83,11 @@ export const adjustBalance = async (req, res) => {
 
     // Validate target year if provided
     if (target_year) {
-      if (target_year < MIN_ADJUSTMENT_YEAR || target_year > CURRENT_YEAR) {
+      if (target_year < MIN_ADJUSTMENT_YEAR || target_year > MAX_ADJUSTMENT_YEAR) {
         return res.status(400).json({
           success: false,
-          error: `السنة يجب أن تكون بين ${MIN_ADJUSTMENT_YEAR} و ${CURRENT_YEAR}`,
-          message_en: `Year must be between ${MIN_ADJUSTMENT_YEAR} and ${CURRENT_YEAR}`
+          error: `السنة يجب أن تكون بين ${MIN_ADJUSTMENT_YEAR} و ${MAX_ADJUSTMENT_YEAR}`,
+          message_en: `Year must be between ${MIN_ADJUSTMENT_YEAR} and ${MAX_ADJUSTMENT_YEAR}`
         });
       }
     }
@@ -99,7 +103,7 @@ export const adjustBalance = async (req, res) => {
 
     // Get current member data
     const memberResult = await query(
-      'SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1',
+      'SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1',
       [member_id]
     );
 
@@ -115,7 +119,7 @@ export const adjustBalance = async (req, res) => {
     const member = memberResult.rows[0];
 
     // Calculate new balance
-    const previousBalance = parseFloat(member.balance) || 0;
+    const previousBalance = clampSubscriptionBalance(member.current_balance);
     let newBalance;
 
     switch (adjustment_type) {
@@ -134,10 +138,7 @@ export const adjustBalance = async (req, res) => {
         newBalance = previousBalance;
     }
 
-    // Cap balance at max
-    if (newBalance > MAX_BALANCE) {
-      newBalance = MAX_BALANCE;
-    }
+    newBalance = clampSubscriptionBalance(newBalance);
 
     // Prepare member update data
     const memberUpdateFields = ['balance = $1', 'current_balance = $2', 'total_balance = $3', 'updated_at = $4'];
@@ -151,11 +152,14 @@ export const adjustBalance = async (req, res) => {
       let updatedYearPayment;
 
       if (adjustment_type === 'credit' || adjustment_type === 'yearly_payment') {
-        updatedYearPayment = currentYearPayment + parseFloat(amount);
+        updatedYearPayment = Math.min(
+          SUBSCRIPTION_POLICY.ANNUAL_FEE,
+          currentYearPayment + parseFloat(amount)
+        );
       } else if (adjustment_type === 'debit') {
         updatedYearPayment = Math.max(0, currentYearPayment - parseFloat(amount));
       } else if (adjustment_type === 'correction') {
-        updatedYearPayment = parseFloat(amount);
+        updatedYearPayment = Math.min(SUBSCRIPTION_POLICY.ANNUAL_FEE, parseFloat(amount));
       }
 
       if (updatedYearPayment !== undefined) {
@@ -181,9 +185,8 @@ export const adjustBalance = async (req, res) => {
 
     if (subscriptionResult.rows && subscriptionResult.rows.length > 0) {
       const subscription = subscriptionResult.rows[0];
-      const monthsPaidAhead = Math.floor(newBalance / MONTHLY_SUBSCRIPTION);
-      const nextPaymentDue = new Date();
-      nextPaymentDue.setMonth(nextPaymentDue.getMonth() + monthsPaidAhead);
+      const monthsPaidAhead = subscriptionMonthsFromBalance(newBalance);
+      const status = subscriptionStatusFromBalance(newBalance);
 
       await query(
         `UPDATE subscriptions
@@ -196,8 +199,8 @@ export const adjustBalance = async (req, res) => {
         [
           newBalance,
           monthsPaidAhead,
-          nextPaymentDue.toISOString(),
-          newBalance >= 0 ? 'active' : 'overdue',
+          status === 'active' ? null : new Date().toISOString(),
+          status,
           new Date().toISOString(),
           subscription.id
         ]
@@ -449,11 +452,11 @@ export const bulkRestoreBalances = async (req, res) => {
     let queryParams;
 
     if (member_ids && member_ids.length > 0) {
-      membersQuery = `SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+      membersQuery = `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
                       FROM members WHERE id = ANY($1)`;
       queryParams = [member_ids];
     } else {
-      membersQuery = `SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+      membersQuery = `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
                       FROM members`;
       queryParams = [];
     }
@@ -486,12 +489,9 @@ export const bulkRestoreBalances = async (req, res) => {
             (parseFloat(member.payment_2025) || 0);
         }
 
-        // Cap at max balance
-        if (calculatedBalance > MAX_BALANCE) {
-          calculatedBalance = MAX_BALANCE;
-        }
+        calculatedBalance = clampSubscriptionBalance(calculatedBalance);
 
-        const previousBalance = parseFloat(member.balance) || 0;
+        const previousBalance = clampSubscriptionBalance(member.current_balance);
 
         // Skip if balance already matches
         if (Math.abs(calculatedBalance - previousBalance) < 0.01) {
@@ -506,15 +506,17 @@ export const bulkRestoreBalances = async (req, res) => {
         // Update member balance
         await query(
           `UPDATE members
-           SET balance = $1, updated_at = $2
-           WHERE id = $3`,
-          [calculatedBalance, new Date().toISOString(), member.id]
+           SET balance = $1, current_balance = $1, total_balance = $1,
+               total_paid = $1, is_compliant = ($1 >= $2),
+               balance_status = CASE WHEN $1 >= $2 THEN 'sufficient' ELSE 'insufficient' END,
+               updated_at = $3
+           WHERE id = $4`,
+          [calculatedBalance, SUBSCRIPTION_POLICY.MAX_BALANCE, new Date().toISOString(), member.id]
         );
 
         // Update subscription
-        const monthsPaidAhead = Math.floor(calculatedBalance / MONTHLY_SUBSCRIPTION);
-        const nextPaymentDue = new Date();
-        nextPaymentDue.setMonth(nextPaymentDue.getMonth() + monthsPaidAhead);
+        const monthsPaidAhead = subscriptionMonthsFromBalance(calculatedBalance);
+        const status = subscriptionStatusFromBalance(calculatedBalance);
 
         await query(
           `UPDATE subscriptions
@@ -527,8 +529,8 @@ export const bulkRestoreBalances = async (req, res) => {
           [
             calculatedBalance,
             monthsPaidAhead,
-            nextPaymentDue.toISOString(),
-            calculatedBalance >= 0 ? 'active' : 'overdue',
+            status === 'active' ? null : new Date().toISOString(),
+            status,
             new Date().toISOString(),
             member.id
           ]

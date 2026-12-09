@@ -11,19 +11,21 @@
 
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
-import { uploadToSupabase } from '../config/documentStorage.js';
+import { getSignedUrl, uploadToSupabase } from '../config/documentStorage.js';
 import {
   LOAN_STATUS,
   checkLoanEligibility,
   validateRequestPayload,
+  prepareLoanLegalDeclaration,
   createLoanRequest,
   transitionStatus,
 } from '../services/loanService.js';
 import { getStatusHistory } from '../services/statusHistoryService.js';
+import { FINANCING_PROGRAM, getRepaymentPlanByRequest } from '../services/financingRepaymentService.js';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
-async function attachDocuments({ loanId, files, memberId }) {
+async function uploadDocuments({ files, memberId }) {
   // multer's upload.fields() puts files under their declared names. We accept:
   //   id_copy, salary_certificate, financial_statement
   // (Najiz acknowledgment + fee receipt are uploaded by Brouj later.)
@@ -43,15 +45,7 @@ async function attachDocuments({ loanId, files, memberId }) {
     }
   }
 
-  for (const doc of inserts) {
-    await query(
-      `INSERT INTO loan_request_documents
-         (loan_request_id, document_type, file_path, file_size, file_type, original_name, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [loanId, doc.document_type, doc.file_path, doc.file_size, doc.file_type, doc.original_name, memberId]
-    );
-  }
-  return inserts.length;
+  return inserts;
 }
 
 async function fetchDocuments(loanId) {
@@ -62,7 +56,10 @@ async function fetchDocuments(loanId) {
      ORDER BY uploaded_at ASC`,
     [loanId]
   );
-  return rows;
+  return rows.map(({ file_path: filePath, ...document }) => ({
+    ...document,
+    signed_url: getSignedUrl(filePath),
+  }));
 }
 
 // ─── handlers ─────────────────────────────────────────────────────────────────
@@ -77,10 +74,49 @@ export const getEligibility = async (req, res) => {
   }
 };
 
+export const prepareLegalDocument = async (req, res) => {
+  try {
+    const eligibility = await checkLoanEligibility(req.user.id);
+    if (!eligibility.ok) {
+      return res.status(403).json({
+        success: false,
+        error: eligibility.message,
+        code: eligibility.code,
+      });
+    }
+
+    const prepared = await prepareLoanLegalDeclaration({
+      memberId: req.user.id,
+      payload: req.body,
+    });
+    return res.status(prepared.created ? 201 : 200).json({
+      success: true,
+      data: prepared,
+    });
+  } catch (err) {
+    const status = Number(err.statusCode);
+    const safeStatus = Number.isInteger(status) && status >= 400 && status <= 503 ? status : 500;
+    log.error('[loans] prepareLegalDocument', {
+      error: err.message,
+      code: err.code,
+      memberId: req.user?.id,
+    });
+    return res.status(safeStatus).json({
+      success: false,
+      code: err.code || 'LOAN_LEGAL_DOCUMENT_PREPARE_FAILED',
+      error: safeStatus >= 500
+        ? 'تعذر تجهيز إقرار التمويل حالياً، يرجى المحاولة مرة أخرى'
+        : err.validation?.message || err.message,
+      ...(err.validation || {}),
+    });
+  }
+};
+
 export const listMyLoans = async (req, res) => {
   try {
     const { rows } = await query(
-      `SELECT id, sequence_number, status, loan_amount, admin_fee_amount,
+      `SELECT id, sequence_number, status, requested_item_amount, loan_amount,
+              admin_fee_amount, financing_fee_amount, total_repayment_amount,
               created_at, updated_at, rejection_reason
        FROM loan_requests
        WHERE member_id = $1
@@ -110,7 +146,12 @@ export const getMyLoan = async (req, res) => {
       foreignKey: 'loan_request_id',
       recordId: loan.id,
     });
-    return res.json({ success: true, data: { ...loan, documents, history } });
+    const repaymentPlan = await getRepaymentPlanByRequest({
+      programType: FINANCING_PROGRAM.FAMILY,
+      requestId: loan.id,
+      memberId: req.user.id,
+    });
+    return res.json({ success: true, data: { ...loan, documents, history, repayment_plan: repaymentPlan } });
   } catch (err) {
     log.error('[loans] getMyLoan', { error: err.message });
     return res.status(500).json({ success: false, error: 'فشل جلب الطلب' });
@@ -142,15 +183,20 @@ export const createLoan = async (req, res) => {
       });
     }
 
-    // 4. create the loan + initial status row -----------------------------------
-    const created = await createLoanRequest({ memberId: req.user.id, payload: req.body });
-
-    // 5. persist attachments ------------------------------------------------------
-    const docsAttached = await attachDocuments({
-      loanId: created.id,
+    // 4. Upload the three validated objects first, then link their metadata in
+    // the same PostgreSQL transaction as the request and status history. This
+    // prevents a retried iOS submission from observing a request row without
+    // its mandatory document records.
+    const documents = await uploadDocuments({
       files: req.files,
       memberId: req.user.id,
     });
+    const created = await createLoanRequest({
+      memberId: req.user.id,
+      payload: req.body,
+      documents,
+    });
+    const docsAttached = documents.length;
 
     log.info('[loans] created', {
       loanId: created.id,
@@ -160,12 +206,20 @@ export const createLoan = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: `تم استلام طلبك برقم ${created.sequence_number}`,
+      message: `تم استلام طلب تمويل السلع برقم ${created.sequence_number}`,
       data: { ...created, attachments_count: docsAttached },
     });
   } catch (err) {
     log.error('[loans] createLoan', { error: err.message, stack: err.stack });
-    return res.status(500).json({ success: false, error: 'فشل إنشاء الطلب', detail: err.message });
+    const status = Number(err.statusCode);
+    const safeStatus = Number.isInteger(status) && status >= 400 && status <= 503 ? status : 500;
+    return res.status(safeStatus).json({
+      success: false,
+      code: err.code || 'LOAN_CREATE_FAILED',
+      error: safeStatus >= 500
+        ? 'تعذر إرسال طلب التمويل حالياً، يرجى المحاولة مرة أخرى'
+        : err.message,
+    });
   }
 };
 

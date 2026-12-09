@@ -10,7 +10,7 @@
  * - RLS Policy Enforcement
  *
  * @reference Context7 - Jest async testing best practices
- * @reference Context7 - Supabase integration testing
+ * @reference Local PostgreSQL integration testing
  */
 
 import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
@@ -20,7 +20,7 @@ import { supabase } from '../../../src/config/database.js';
 import jwt from 'jsonwebtoken';
 
 // Test configuration
-const JWT_SECRET = process.env.JWT_SECRET || 'test-secret-key';
+const JWT_SECRET = process.env.JWT_SECRET;
 const API_BASE = '/api/multi-role';
 
 // Helper function to create test tokens
