@@ -101,3 +101,13 @@ uploads/
 screenshots/
 */screenshots/
 alshuail-mobile/public/firebase-sw-config.js
+
+# Local exports, build archives and member data (never commit: this repository is public)
+/output/
+/outputs/
+/builds/
+*.xcarchive/
+*.ipa
+*.dump
+*.xlsx
+*.xls
