@@ -111,3 +111,38 @@ alshuail-mobile/public/firebase-sw-config.js
 *.dump
 *.xlsx
 *.xls
+
+# Machine-local agent and editor configuration (absolute paths, credentials, personal allowlists)
+.mcp.json
+.claude/settings.local.json
+.codex/
+.agents/
+AGENTS.md
+tools/proshael-mcp/
+tools/node_modules
+tools/runtime/
+node_modules
+**/xcuserdata/
+.watchman-cookie-*
+
+# Flutter build output
+alshuail-flutter/.dart_tool/
+alshuail-flutter/.flutter-plugins
+alshuail-flutter/.flutter-plugins-dependencies
+
+# Per-environment Firebase client config
+GoogleService-Info.plist
+
+# Private operational records: member identifiers, production one-off scripts and agent memory dumps
+docs/claude-memory-*.md
+docs/reports/*-20[0-9][0-9]-*.md
+docs/reports/*-20[0-9][0-9]-*.json
+docs/analysis/*-20[0-9][0-9]-*.md
+scripts/inspect-*.sh
+scripts/cleanup-test-data.sh
+scripts/verification/
+tools/create_sms_import.mjs
+
+# Old local clones and IDE backups
+archive/IOSALSHAIL/
+archive/*_BACKUP/
