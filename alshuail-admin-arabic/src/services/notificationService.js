@@ -25,19 +25,8 @@ class NotificationService {
    */
   async init() {
     try {
-      // Check for service worker support
-      if ('serviceWorker' in navigator) {
-        await this.registerServiceWorker();
-      }
-
-      // Request notification permission
-      await this.requestPermission();
-
       // Initialize WebSocket connection
       this.initializeWebSocket();
-
-      // Setup background sync for offline scenarios
-      this.setupBackgroundSync();
 
       logger.debug('🔔 Notification service initialized successfully');
     } catch (error) {
@@ -49,37 +38,8 @@ class NotificationService {
    * Register service worker for background notifications
    */
   async registerServiceWorker() {
-    try {
-      const registration = await navigator.serviceWorker.register('/sw.js');
-      this.registration = registration;
-
-      // Handle service worker updates
-      registration.addEventListener('updatefound', () => {
-        const newWorker = registration.installing;
-        if (newWorker) {
-          newWorker.addEventListener('statechange', () => {
-            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              // New service worker available, show update notification
-              this.showLocalNotification('تحديث متاح', {
-                body: 'يوجد تحديث جديد للتطبيق، أعد تحميل الصفحة للاستفادة من أحدث المميزات',
-                icon: '/icons/icon-192.png',
-                tag: 'app-update',
-                actions: [
-                  { action: 'update', title: 'تحديث الآن' },
-                  { action: 'dismiss', title: 'لاحقاً' }
-                ]
-              });
-            }
-          });
-        }
-      });
-
-      logger.debug('✅ Service worker registered successfully');
-      return registration;
-    } catch (error) {
-      logger.error('❌ Service worker registration failed:', { error });
-      throw error;
-    }
+    this.registration = null;
+    return null;
   }
 
   /**
@@ -112,6 +72,22 @@ class NotificationService {
    * Initialize WebSocket connection for real-time updates
    */
   initializeWebSocket() {
+    // The admin dashboard does not open a credential-bearing WebSocket unless
+    // an operator has explicitly enabled and configured the channel. This
+    // prevents JWTs from being appended to an accidental localhost URL or
+    // exposed in proxy access logs by default.
+    const wsUrl = process.env.REACT_APP_WS_URL;
+    const isEnabled = process.env.REACT_APP_ENABLE_ADMIN_WEBSOCKET === 'true';
+    if (!isEnabled || !wsUrl) {
+      logger.debug('Admin WebSocket notifications are disabled');
+      return;
+    }
+
+    if (window.location.protocol === 'https:' && !wsUrl.startsWith('wss://')) {
+      logger.error('Refusing insecure WebSocket configuration on HTTPS');
+      return;
+    }
+
     const token = localStorage.getItem('token');
     if (!token) {
       logger.warn('⚠️ No auth token found, WebSocket connection delayed');
@@ -119,7 +95,6 @@ class NotificationService {
     }
 
     try {
-      const wsUrl = process.env.REACT_APP_WS_URL || 'ws://localhost:3001';
       this.socket = new WebSocket(`${wsUrl}?token=${token}`);
 
       this.socket.onopen = () => {
@@ -424,13 +399,7 @@ class NotificationService {
    * Setup background sync for offline scenarios
    */
   setupBackgroundSync() {
-    if ('serviceWorker' in navigator && 'sync' in window.ServiceWorkerRegistration.prototype) {
-      navigator.serviceWorker.ready.then(registration => {
-        // Register background sync for queued notifications
-        registration.sync.register('sync-notifications');
-        logger.debug('✅ Background sync registered');
-      });
-    }
+    return false;
   }
 
   /**

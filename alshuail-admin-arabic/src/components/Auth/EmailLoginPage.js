@@ -120,7 +120,7 @@ const EmailLoginPage = ({ onLogin = () => {} }) => {
         </form>
 
         <div className="login-footer">
-          <p>للاختبار: admin@alshuail.com / Admin@123456</p>
+          <p>الصلاحيات تُحدَّد تلقائياً من حساب الإدارة.</p>
         </div>
       </div>
     </div>

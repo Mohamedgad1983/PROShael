@@ -568,26 +568,7 @@ class WebSocketClient {
    * Refresh authentication token
    */
   async refreshToken() {
-    try {
-      const refreshToken = localStorage.getItem('refreshToken');
-      if (!refreshToken) return null;
-
-      const response = await fetch('/api/auth/refresh', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken })
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        localStorage.setItem('token', data.token);
-        return data.token;
-      }
-    } catch (error) {
-      this.log(`Token refresh failed: ${error.message}`, 'error');
-    }
+    localStorage.removeItem('refreshToken');
     return null;
   }
 
