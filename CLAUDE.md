@@ -109,8 +109,6 @@ npm run build:fast   # Production build (no sourcemaps)
 npm run build:emergency  # Emergency build (unminified, no tree-shaking)
 npm run build:staging    # Staging build
 npm run build:production # Production optimized build
-npm run pwa:build    # PWA-specific build
-npm run pwa:validate # Validate PWA configuration
 npm run type-check   # TypeScript type checking
 npm run lint         # ESLint check
 npm run docker:build # Build Docker image
@@ -390,14 +388,10 @@ src/
 │   │   ├── InitiativeReport.tsx
 │   │   ├── NewsManagement.tsx
 │   │   └── SubscriptionDashboard.tsx
-│   ├── mobile/              # Mobile pages (12 files)
-│   │   ├── Login, Dashboard, Profile, Payment
-│   │   ├── PaymentHistory, Notifications
-│   │   ├── MemberSubscriptionView, ChangePassword
-│   │   └── ReceiptUpload
 │   ├── member/              # Member pages (4 files)
 │   │   ├── News, NewsDetail, Initiatives, Notifications
-│   └── PrivacyPolicy.tsx
+│   ├── PrivacyPolicy.tsx
+│   └── TermsOfUse.tsx
 ├── contexts/                # State management (3 files)
 │   ├── AuthContext.js
 │   ├── RoleContext.tsx
@@ -437,15 +431,6 @@ src/
 | /admin/dashboard | Main admin dashboard | All authenticated |
 | /admin/* | All admin routes (via StyledDashboard) | admin+ |
 | /admin/initiatives/:id/report | Initiative detail reports | admin+ |
-| /mobile/login | Member mobile login | Public |
-| /mobile/dashboard | Member mobile dashboard | member+ |
-| /mobile/profile | Member profile | member+ |
-| /mobile/payment | Payment interface | member+ |
-| /mobile/payment-history | Payment history | member+ |
-| /mobile/notifications | Mobile notifications | member+ |
-| /mobile/subscription | Subscription details | member+ |
-| /mobile/news, /mobile/news/:id | News listing & detail | member+ |
-| /mobile/initiatives | Initiative listing | member+ |
 | /register/:token | Public member registration | Public |
 | /apple-register | Apple-style registration | Public |
 | /premium-register | Premium registration | Public |
@@ -457,7 +442,8 @@ src/
 - **PDF/Export**: jspdf, jspdf-autotable, html2canvas, xlsx, xlsx-populate
 - **Date**: hijri-converter, moment-hijri
 - **Build**: CRACO (custom webpack config with code splitting)
-- **PWA**: Workbox, Service Workers
+- **Hosting**: Cloudflare Pages with `public/_headers` (strict CSP, no-store) — the web dashboard is admin-only; members use the native apps, so there is no PWA or service worker
+- **Dev tools**: `tools/` (emergency build, optimized webpack config, local servers)
 
 ## Mobile PWA Architecture
 

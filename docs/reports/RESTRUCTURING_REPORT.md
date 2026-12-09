@@ -84,7 +84,7 @@
 
 | Item | Action |
 |------|--------|
-| `fix-initiatives.js` | Moved to `scripts/` |
+| `fix-initiatives.js` | Removed (applied one-off codemod, kept in git history) |
 
 ### Subproject Cleanup — `alshuail-flutter`
 
@@ -226,7 +226,7 @@ PROShael/
 
 1. **Delete `archive/IOSALSHAIL/`** — After confirming the Android `.aab` build artifact and Flutter version bump (v1.0.1, targetSdk 35) have been captured or are no longer needed. This alone frees ~4000+ files.
 
-2. **Delete empty `claudedocs/` and `specs/` at root** — They're empty but couldn't be removed due to filesystem permissions. Remove them when working from the actual machine.
+2. ~~Delete empty `claudedocs/` and `specs/` at root~~ — done; their content now lives in `docs/analysis/` and `docs/specs/`.
 
 3. **Consolidate admin `.md` files** — 8 markdown files at `alshuail-admin-arabic/` root (HIJRI guides, PWA docs, etc.) could be moved into a local `docs/` subfolder within that project.
 
