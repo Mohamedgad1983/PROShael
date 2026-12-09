@@ -696,12 +696,84 @@ export async function sendNotificationWithPreferences(userId, notificationType, 
   }
 }
 
+/**
+ * Persist one canonical in-app notification inside the caller's transaction.
+ *
+ * The deterministic idempotency key is intentionally required: callers that
+ * need external delivery retries must be able to replay without creating a
+ * second inbox row. Provider delivery is deliberately not performed here.
+ */
+export async function persistIdempotentMemberNotification(memberId, {
+  title,
+  body,
+  type = 'general_announcement',
+  priority = 'normal',
+  relatedId = null,
+  relatedType = null,
+  actionUrl = null,
+  data = {},
+}, { client, idempotencyKey } = {}) {
+  if (!client?.query) {throw new TypeError('A transaction client is required');}
+  const canonicalKey = String(idempotencyKey || '').trim();
+  if (!canonicalKey) {throw new TypeError('A non-empty notification idempotency key is required');}
+
+  const { rows: insertedRows } = await client.query(
+    `INSERT INTO notifications (
+       member_id, user_id, title, title_ar, message, message_ar,
+       type, notification_type, priority, is_read, read,
+       related_id, related_type, action_url, metadata,
+       status, sent_at, created_at, idempotency_key
+     ) VALUES (
+       $1, NULL, $2, $2, $3, $3,
+       $4, $5, $6, false, false,
+       $7, $8, $9, $10::jsonb,
+       'sent', NOW(), NOW(), $11
+     )
+     ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL
+     DO NOTHING
+     RETURNING id, member_id`,
+    [
+      memberId,
+      title,
+      body,
+      type,
+      type,
+      priority,
+      relatedId,
+      relatedType,
+      actionUrl,
+      JSON.stringify(data),
+      canonicalKey,
+    ]
+  );
+  if (insertedRows.length) {
+    return { notificationId: insertedRows[0].id, created: true };
+  }
+
+  // This is a new statement under READ COMMITTED, so it sees the winner of a
+  // concurrent unique-index race after ON CONFLICT has waited for that commit.
+  const { rows: existingRows } = await client.query(
+    `SELECT id, member_id
+       FROM notifications
+      WHERE idempotency_key = $1
+      LIMIT 1`,
+    [canonicalKey]
+  );
+  const existing = existingRows[0];
+  if (!existing) {throw new Error('Idempotent notification row could not be resolved');}
+  if (String(existing.member_id) !== String(memberId)) {
+    throw new Error('Notification idempotency key belongs to another member');
+  }
+  return { notificationId: existing.id, created: false };
+}
+
 export default {
   NotificationType,
   DeliveryChannel,
   sendWhatsAppNotification,
   sendSMSNotification,
   sendPushNotification,
+  persistIdempotentMemberNotification,
   createMemberNotification,
   sendMultiChannelNotification,
   getUserNotificationPreferences,

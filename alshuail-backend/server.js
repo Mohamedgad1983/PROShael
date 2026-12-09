@@ -12,6 +12,9 @@ import { dirname } from 'path';
 import { testConnection } from './src/config/database.js';
 import membersRoutes from './src/routes/members.js';
 import socialSecurityRoutes from './src/routes/socialSecurity.js';
+import tayseerRouter from './src/routes/tayseer.js';
+import tayseerStaffRouter from './src/routes/tayseerStaff.js';
+import { startTayseerReminderScheduler } from './src/services/tayseerReminders.js';
 import { memberRouter as loansMemberRouter, adminRouter as loansAdminRouter, broujRouter as loansBroujRouter } from './src/routes/loans.js';
 import { memberRouter as marriageMemberRouter, adminRouter as marriageAdminRouter } from './src/routes/marriageSupport.js';
 import paymentsRoutes from './src/routes/payments.js';
@@ -360,6 +363,8 @@ app.use('/api/members', membersRoutes);
 //   /api/admin/loans   fund staff (super_admin / admin / financial_manager)
 //   /api/brouj/loans   brouj_partner (filtered to forwarded requests only)
 app.use('/api/loans', loansMemberRouter);
+app.use('/api/tayseer', tayseerRouter);
+app.use('/api/admin/tayseer', tayseerStaffRouter);
 app.use('/api/admin/loans', loansAdminRouter);
 app.use('/api/brouj/loans', loansBroujRouter);
 
@@ -548,6 +553,7 @@ const startServer = async () => {
   log.info(`   Frontend URL: ${config.frontend.url}`);
 
   app.listen(PORT, '0.0.0.0', () => {
+    startTayseerReminderScheduler();
     log.info('\n🚀 Server Started Successfully!');
     log.info('═══════════════════════════════════════');
     log.info(`📡 API Server: http://localhost:${PORT}`);
