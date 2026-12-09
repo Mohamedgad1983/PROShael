@@ -50,6 +50,7 @@ export interface PendingPayment {
   reference_number: string | null;
   notes: string | null;
   created_at: string;
+  received_date: string;
   updated_at: string;
   payer_name: string | null;
   payer_phone: string | null;
@@ -61,11 +62,22 @@ export interface PendingPayment {
   // (receipt_document_id IS NOT NULL).
   receipt_document_id: string | null;
   receipt_uploaded: boolean;
-  receipt_file_path: string | null;
   receipt_original_name: string | null;
   receipt_file_size: number | null;
   receipt_mimetype: string | null;
   receipt_url: string | null;
+  // Future gateway transaction monitoring fields. These are optional so the
+  // current manual/receipt approval API keeps working unchanged.
+  payment_source?: 'manual' | 'receipt' | 'bank_transfer' | 'gateway' | string | null;
+  currency?: string | null;
+  gateway_provider?: string | null;
+  gateway_session_id?: string | null;
+  gateway_payment_id?: string | null;
+  gateway_status?: string | null;
+  gateway_failure_reason?: string | null;
+  gateway_webhook_received?: boolean | null;
+  balance_update_status?: string | null;
+  family_branch_name?: string | null;
 }
 
 export interface PendingPaymentsStats {
@@ -79,23 +91,39 @@ export interface PendingPaymentsStats {
   awaiting_verification: number;
 }
 
+export interface PendingPaymentFilters {
+  category?: string;
+  start_date?: string;
+  end_date?: string;
+  limit?: number;
+  offset?: number;
+}
+
+const buildPendingPaymentQuery = (params: PendingPaymentFilters = {}) => {
+  const query = new URLSearchParams();
+  if (params.category) query.append('category', params.category);
+  if (params.start_date) query.append('start_date', params.start_date);
+  if (params.end_date) query.append('end_date', params.end_date);
+  if (params.limit) query.append('limit', String(params.limit));
+  if (params.offset) query.append('offset', String(params.offset));
+  return query.toString();
+};
+
 export const paymentApprovalService = {
-  /** List pending payments, optionally filtered by category. */
-  async getPendingPayments(params: { category?: string; limit?: number; offset?: number } = {}) {
-    const query = new URLSearchParams();
-    if (params.category) query.append('category', params.category);
-    if (params.limit) query.append('limit', String(params.limit));
-    if (params.offset) query.append('offset', String(params.offset));
-    const qs = query.toString();
+  /** List pending payments, optionally filtered by category and received date. */
+  async getPendingPayments(params: PendingPaymentFilters = {}) {
+    const qs = buildPendingPaymentQuery(params);
     const path = qs ? `/payments/pending?${qs}` : '/payments/pending';
     const res = await apiClient.get<{ success: boolean; data: PendingPayment[]; count: number }>(path);
     return res as unknown as { success: boolean; data: PendingPayment[]; count: number };
   },
 
   /** Stats card for the queue top. */
-  async getPendingStats() {
+  async getPendingStats(params: PendingPaymentFilters = {}) {
+    const qs = buildPendingPaymentQuery(params);
+    const path = qs ? `/payments/pending/stats?${qs}` : '/payments/pending/stats';
     const res = await apiClient.get<{ success: boolean; data: PendingPaymentsStats }>(
-      '/payments/pending/stats'
+      path
     );
     return res as unknown as { success: boolean; data: PendingPaymentsStats };
   },
