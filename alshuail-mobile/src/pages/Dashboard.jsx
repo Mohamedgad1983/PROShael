@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CreditCard, Users, Heart, BadgeCheck, Bell, RefreshCw, Calendar } from 'lucide-react'
+import { CreditCard, Users, Heart, BadgeCheck, Bell, RefreshCw, Calendar, ShoppingBag } from 'lucide-react'
 import { useAuth } from '../App'
 import { useDataCache } from '../contexts/DataCacheContext'
 import BottomNav from '../components/BottomNav'
@@ -13,7 +13,7 @@ const Dashboard = () => {
   const { fetchDashboard, cache, getCacheStatus } = useDataCache()
   
   // State - using cached data if available
-  const [balance, setBalance] = useState(cache.dashboard?.data?.profile?.current_balance || cache.dashboard?.data?.profile?.balance || user?.balance || 0)
+  const [balance, setBalance] = useState(Math.min(3000, Number(cache.dashboard?.data?.profile?.current_balance ?? user?.current_balance ?? user?.balance ?? 0)))
   const [lastPayment, setLastPayment] = useState('-')
   const [status, setStatus] = useState('نشط')
   const [notificationCount, setNotificationCount] = useState(cache.dashboard?.data?.notificationCount || 0)
@@ -40,10 +40,10 @@ const Dashboard = () => {
         
         // Update profile data
         if (data.profile) {
-          setBalance(data.profile.current_balance || data.profile.balance || 0)
+          setBalance(Math.min(3000, Number(data.profile.current_balance ?? 0)))
           setStatus(data.profile.membership_status === 'active' ? 'نشط' : 'غير نشط')
         } else if (user) {
-          setBalance(user.balance || 0)
+          setBalance(Math.min(3000, Number(user.current_balance ?? user.balance ?? 0)))
         }
         
         // Update subscriptions/last payment
@@ -104,7 +104,7 @@ const Dashboard = () => {
       
       const data = cache.dashboard.data
       if (data?.profile) {
-        setBalance(data.profile.current_balance || data.profile.balance || 0)
+        setBalance(Math.min(3000, Number(data.profile.current_balance ?? 0)))
         setStatus(data.profile.membership_status === 'active' ? 'نشط' : 'غير نشط')
       }
       if (data?.subscriptions?.length > 0) {
@@ -138,6 +138,9 @@ const Dashboard = () => {
   }, [])
 
   const quickActions = [
+    ...(import.meta.env.VITE_TAYSEER_INTAKE_ENABLED === 'true'
+      ? [{ icon: ShoppingBag, label: 'برنامج تيسير', path: '/tayseer', color: 'bg-emerald-100 text-emerald-900' }]
+      : []),
     { icon: CreditCard, label: 'الاشتراكات', path: '/payments', color: 'from-primary-500 to-purple-500' },
     { icon: Users, label: 'شجرة العائلة', path: '/family-tree', color: 'from-primary-500 to-purple-500' },
     { icon: Calendar, label: 'المناسبات', path: '/events', color: 'from-primary-500 to-purple-500' },

@@ -24,7 +24,7 @@ const PrivacyPolicy = () => {
           title: 'المعلومات التي نجمعها',
           content: `نقوم بجمع المعلومات التالية:
 
-• رقم الهاتف: لتسجيل الدخول عبر رمز التحقق (OTP) عبر واتساب
+• رقم الهاتف: لتسجيل الدخول عبر رمز التحقق (OTP) عبر الرسائل النصية
 • الاسم الكامل: بالعربية والإنجليزية للتعريف
 • رقم الهوية الوطنية: للتحقق من العضوية
 • صلة القرابة: لبناء شجرة العائلة
@@ -61,7 +61,7 @@ const PrivacyPolicy = () => {
           title: 'خدمات الطرف الثالث',
           content: `نستخدم الخدمات التالية لتشغيل التطبيق:
 
-• Ultramsg: لإرسال رموز التحقق عبر واتساب
+• مزود الرسائل النصية: لإرسال رموز التحقق لتسجيل الدخول
 • Firebase: للإشعارات الفورية
 
 هذه الخدمات ملتزمة بمعايير حماية البيانات الدولية ولا تُستخدم بياناتك لأي أغراض تسويقية.`
@@ -130,7 +130,7 @@ The App is designed to manage family fund affairs, including monthly subscriptio
           title: 'Information We Collect',
           content: `We collect the following information:
 
-• Phone Number: For login via OTP verification through WhatsApp
+• Phone Number: For login via OTP verification through SMS
 • Full Name: In Arabic and English for identification
 • National ID Number: For membership verification
 • Family Relationships: To build the family tree
@@ -167,7 +167,7 @@ The App is designed to manage family fund affairs, including monthly subscriptio
           title: 'Third-Party Services',
           content: `We use the following services to operate the app:
 
-• Ultramsg: For sending OTP codes via WhatsApp
+• SMS provider: For sending login verification codes
 • Firebase: For push notifications
 
 These services comply with international data protection standards and your data is not used for any marketing purposes.`
