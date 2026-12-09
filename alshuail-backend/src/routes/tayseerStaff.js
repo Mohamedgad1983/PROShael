@@ -7,7 +7,9 @@ import { log } from '../utils/logger.js';
 import { tayseerIntakeEnabled } from '../services/tayseerIntake.js';
 
 import { addTayseerSupportMovement, getTayseerReport, getTayseerSupport } from '../services/tayseerReports.js';
-import { loadTayseerInstallments, recordTayseerClaim, recordTayseerCollection, updateTayseerSale } from '../services/tayseerSale.js';
+import {
+  isOwnTayseerRequest, loadTayseerInstallments, tayseerLinkedMemberIds, recordTayseerClaim, recordTayseerCollection, updateTayseerSale,
+} from '../services/tayseerSale.js';
 
 const router = express.Router();
 const saleActions = ['start_purchase', 'record_purchase', 'prepare_contract', 'record_note', 'record_delivery', 'activate'];
@@ -120,6 +122,7 @@ router.get('/requests', endpoint(async (req, res) => {
   if (req.tayseerRole === 'system') return res.json({ role: 'system', requests: [] });
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 200) : '';
   const status = typeof req.query.status === 'string' ? req.query.status : '';
+  const own = await tayseerLinkedMemberIds(pool, req.user);
   const { rows } = await pool.query(
     `SELECT id, request_number, applicant_name, membership_number, status, goods_type,
             purchase_amount, service_fee, requires_exception, submitted_at
@@ -128,7 +131,8 @@ router.get('/requests', endpoint(async (req, res) => {
          OR strpos(COALESCE(membership_number, ''), $1) > 0 OR request_number::text = $1)
         AND ($2 = '' OR status = $2)
         AND ($3::text[] IS NULL OR status = ANY($3))
-      ORDER BY request_number DESC LIMIT 100`, [search, status, visibleStatuses(req.tayseerRole)]
+        AND NOT (member_id::text = ANY($4::text[]))
+      ORDER BY request_number DESC LIMIT 100`, [search, status, visibleStatuses(req.tayseerRole), own]
   );
   const { rows: [alerts] } = await pool.query(
     `SELECT count(*)::int AS defaulted FROM tayseer_requests
@@ -143,8 +147,9 @@ router.get('/requests/:id', limitTo(['intake', 'committee', 'executive', 'instit
             goods_type, goods_description, goods_url, member_notes, purchase_amount, service_fee,
             paid_subscriptions, requires_exception, declarations, submitted_at, status,
             (policy_snapshot->>'maximumMonths')::int AS maximum_months
-       FROM tayseer_requests WHERE id = $1 AND ($2::text[] IS NULL OR status = ANY($2))`,
-    [req.params.id, visibleStatuses(req.tayseerRole)]
+       FROM tayseer_requests WHERE id = $1 AND ($2::text[] IS NULL OR status = ANY($2))
+        AND NOT (member_id::text = ANY($3::text[]))`,
+    [req.params.id, visibleStatuses(req.tayseerRole), await tayseerLinkedMemberIds(pool, req.user)]
   );
   if (!request) {
     return res.status(404).json({ error: 'الطلب غير موجود.' });
@@ -167,8 +172,9 @@ router.get('/requests/:id', limitTo(['intake', 'committee', 'executive', 'instit
 router.get('/requests/:id/documents/:kind', limitTo(['intake', 'committee', 'executive', 'institution', 'collections', 'auditor']), endpoint(async (req, res) => {
   const { rows: [file] } = await pool.query(
     `SELECT d.content_type, d.contents FROM tayseer_documents d JOIN tayseer_requests r ON r.id = d.request_id
-      WHERE d.request_id = $1 AND d.kind = $2 AND ($3::text[] IS NULL OR r.status = ANY($3))`,
-    [req.params.id, req.params.kind, visibleStatuses(req.tayseerRole)]
+      WHERE d.request_id = $1 AND d.kind = $2 AND ($3::text[] IS NULL OR r.status = ANY($3))
+        AND NOT (r.member_id::text = ANY($4::text[]))`,
+    [req.params.id, req.params.kind, visibleStatuses(req.tayseerRole), await tayseerLinkedMemberIds(pool, req.user)]
   );
   if (!file) {
     return res.status(404).json({ error: 'المستند غير موجود.' });
@@ -243,7 +249,7 @@ async function transitionRequest(req, to, rule, reason) {
     const { rows: [request] } = await db.query(
       'SELECT status, requires_exception, member_id FROM tayseer_requests WHERE id = $1 FOR UPDATE', [req.params.id]
     );
-    if (!request || !rule.from.includes(request.status) || request.member_id === req.user.id) {
+    if (!request || !rule.from.includes(request.status) || await isOwnTayseerRequest(db, request.member_id, req.user)) {
       await db.query('ROLLBACK');
       return { status: 409, body: { error: 'الإجراء غير متاح لهذا الطلب.' } };
     }

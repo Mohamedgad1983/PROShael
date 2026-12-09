@@ -1,7 +1,6 @@
 import express from 'express';
 import multer from 'multer';
 import { authenticateToken } from '../middleware/auth.js';
-import { requireRole } from '../middleware/rbacMiddleware.js';
 import { pool } from '../config/database.js';
 import { log } from '../utils/logger.js';
 import {
@@ -22,7 +21,10 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 3, fields: 10, fieldSize: 8192 },
 });
 
-router.use(authenticateToken, requireRole(['member']));
+// Any signed-in family member may use Tayseer, whatever their role (a fund
+// admin is also a member). The account must be a member record; staff-only
+// accounts (users table, Brouj) get 403. Activity checks stay in the intake.
+router.use(authenticateToken, requireMemberAccount);
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 router.get('/availability', (_req, res) => res.json({ enabled: tayseerIntakeEnabled() }));
 router.use((_req, res, next) => {
@@ -124,6 +126,22 @@ router.use((error, _req, res, next) => {
   }
   return next(error);
 });
+
+async function requireMemberAccount(req, res, next) {
+  const id = req.user?.id;
+  try {
+    const { rows: [member] } = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id || ''))
+      ? await pool.query('SELECT id, full_name FROM members WHERE id = $1 AND deleted_at IS NULL', [id])
+      : { rows: [] };
+    if (!member) return res.status(403).json({ error: 'برنامج تيسير متاح لأعضاء الصندوق فقط.' });
+    // Admin-role tokens carry no name; events record the actor's name.
+    req.user.full_name ??= member.full_name;
+    return next();
+  } catch (error) {
+    log.error('Tayseer member check failed', { code: error.code });
+    return res.status(500).json({ error: 'تعذر تنفيذ العملية. حاول مرة أخرى.' });
+  }
+}
 
 function endpoint(handler) {
   return async (req, res) => {

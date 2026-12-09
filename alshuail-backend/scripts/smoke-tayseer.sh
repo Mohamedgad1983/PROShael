@@ -8,7 +8,7 @@ createdb "$tayseer_db"
 trap 'dropdb "$tayseer_db"' EXIT
 psql -X -v ON_ERROR_STOP=1 -d "$tayseer_db" <<'SQL'
 CREATE TABLE members (id uuid PRIMARY KEY, membership_number text, phone text, membership_status text, is_active boolean, full_name text, deleted_at timestamptz);
-CREATE TABLE users (id uuid PRIMARY KEY);
+CREATE TABLE users (id uuid PRIMARY KEY, phone text, email text, member_id uuid);
 CREATE TABLE notifications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), member_id uuid NOT NULL, user_id uuid,
   title text, title_ar text, message text, message_ar text, type text, notification_type text,
@@ -34,7 +34,7 @@ import { closePool } from './src/config/database.js';
 import { refreshTayseerArrears } from './src/services/tayseerReminders.js';
 import { addTayseerSupportMovement, getTayseerReport } from './src/services/tayseerReports.js';
 import { randomUUID } from 'node:crypto';
-import { updateTayseerSale, recordTayseerCollection } from './src/services/tayseerSale.js';
+import { isOwnTayseerRequest, updateTayseerSale, recordTayseerCollection } from './src/services/tayseerSale.js';
 import { pool } from './src/services/database.js';
 import { submitTayseerRequest, validateApplication, tayseerMemberContext } from './src/services/tayseerIntake.js';
 
@@ -87,13 +87,44 @@ try {
   const executive = randomUUID();
   await pool.query("INSERT INTO tayseer_staff VALUES ($1,'intake'),($2,'committee'),($3,'executive')", [intake, committee, executive]);
   await http(app).get(requestPath).set('Authorization', token(randomUUID())).expect(403);
-  await http(app).get(`/member/requests/${request.id}`).set('Authorization', token(randomUUID(), 'member')).expect(404);
+  await http(app).get(`/member/requests/${request.id}`).set('Authorization', token(randomUUID(), 'member')).expect(403);
+  // Fund admins are members too: any member account may use Tayseer whatever its role.
+  const adminMember = randomUUID();
+  await pool.query("INSERT INTO members VALUES ($1,'10002','966511112222','active',true,'Admin member',NULL)", [adminMember]);
+  for (const role of ['admin', 'financial_manager', 'operational_manager']) {
+    await http(app).get('/member/availability').set('Authorization', token(adminMember, role)).expect(200, { enabled: true });
+  }
+  const adminIntake = await http(app).get('/member/intake').set('Authorization', token(adminMember, 'admin')).expect(200);
+  assert.equal(adminIntake.body.hasOpenRequest, false);
+  await http(app).get(`/member/requests/${request.id}`).set('Authorization', token(adminMember, 'admin')).expect(404);
+  // Accounts that are not members (staff-only users, Brouj) are refused.
+  await http(app).get('/member/availability').set('Authorization', token(randomUUID(), 'brouj_partner')).expect(403);
+  await http(app).get('/member/availability').set('Authorization', token('not-a-uuid', 'admin')).expect(403);
+  // The applicant's own staff account (users id differs, same phone) cannot act on the request.
+  const linkedStaff = randomUUID();
+  await pool.query("INSERT INTO users VALUES ($1,'+965 5550 0000',NULL)", [linkedStaff]);
+  await pool.query("INSERT INTO tayseer_staff VALUES ($1,'intake')", [linkedStaff]);
+  await http(app).post(`${requestPath}/status`).set('Authorization', token(linkedStaff)).send({ status: 'in_review' }).expect(409);
+  assert.equal((await pool.query('SELECT status FROM tayseer_requests WHERE id = $1', [request.id])).rows[0].status, 'submitted');
+  assert.equal(await isOwnTayseerRequest(pool, member, { id: linkedStaff }), true);
+  assert.equal(await isOwnTayseerRequest(pool, member, { id: intake }), false);
+  // Linked through users.member_id with no phone or e-mail.
+  const linkedById = randomUUID();
+  await pool.query('INSERT INTO users (id, member_id) VALUES ($1, $2)', [linkedById, member]);
+  await pool.query("INSERT INTO tayseer_staff VALUES ($1,'intake')", [linkedById]);
+  await http(app).post(`${requestPath}/status`).set('Authorization', token(linkedById)).send({ status: 'in_review' }).expect(409);
+  await http(app).get(requestPath).set('Authorization', token(linkedById)).expect(404);
+  await http(app).get(`${requestPath}/documents/simah_report`).set('Authorization', token(linkedById)).expect(404);
+  assert.equal((await http(app).get('/staff/requests').set('Authorization', token(linkedById)).expect(200)).body.requests.length, 0);
+  assert.equal((await http(app).get('/staff/requests').set('Authorization', token(intake)).expect(200)).body.requests.length, 1);
+  await http(app).get(requestPath).set('Authorization', token(intake)).expect(200);
   await http(app).post(`${requestPath}/status`).set('Authorization', token(intake)).send({ status: 'in_review' }).expect(200);
   await http(app).post(`${requestPath}/status`).set('Authorization', token(intake)).send({ status: 'recommended' }).expect(403);
   await http(app).post(`${requestPath}/status`).set('Authorization', token(committee)).send({ status: 'recommended' }).expect(200);
   await http(app).post(`${requestPath}/status`).set('Authorization', token(executive)).send({ status: 'approved' }).expect(400);
   await http(app).post(`${requestPath}/status`).set('Authorization', token(executive)).send({ status: 'approved', reason: 'Documented test exception' }).expect(200);
   await assert.rejects(action('record_delivery'), { statusCode: 409 });
+  await assert.rejects(action('start_purchase', {}, { id: linkedStaff }), { statusCode: 403 });
   await action('start_purchase');
   await assert.rejects(action('record_purchase', { supplier: 'Seller', purchaseDate: '2026-01-01', amount: '5000' }), { statusCode: 400 });
   await action('record_purchase', { supplier: 'Seller', purchaseDate: '2026-01-01', amount: '5000.01' });
@@ -113,6 +144,10 @@ try {
   await refreshTayseerArrears();
   assert.equal((await pool.query('SELECT status FROM tayseer_requests')).rows[0].status, 'defaulted');
   assert.equal((await pool.query('SELECT id FROM notifications')).rowCount, 1);
+  await assert.rejects(recordTayseerCollection({
+    requestId: request.id, actor: { id: linkedStaff }, today: '2026-03-03', file: proof,
+    body: { number: '1', amount: '1', reference: 'own', feeAmount: '0', paymentDate: '2026-03-03' },
+  }), { statusCode: 403 });
   await assert.rejects(collect('5700.02', 'too-much', '700'), { statusCode: 400 });
   assert.equal((await collect('1', 'first')).status, 'defaulted');
   await assert.rejects(collect('1', 'first'), { statusCode: 409 });
@@ -124,6 +159,7 @@ try {
   assert.equal(report.summary.feesCollected, 70000);
   assert.equal(report.summary.completed, 1);
   assert.equal(report.summary.overdue, 0);
+  console.log('Passed: admin-role members apply, non-members refused, own request blocked for linked staff account');
   console.log('Passed: authenticated role separation, idempotent in-app reminder and reconciled reports');
   console.log('Passed: purchase, contract rollback, authorized acceptance, delivery, partial collection, default, completion');
   console.log('Passed: migration, employment attachments, subscription warning, legacy open plan, concurrent submission, audit, fees');

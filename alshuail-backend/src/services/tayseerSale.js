@@ -14,12 +14,48 @@ const states = {
   activate: { from: 'delivered', to: 'repaying' },
 };
 
+/**
+ * Member ids that belong to the same person as the actor. Staff may sign in
+ * with a users-table account whose id differs from their member id, so the
+ * account is linked through users.member_id / members.user_id, then e-mail, then
+ * the last 8 phone digits (Kuwaiti numbers have 8). A false match only hides a
+ * request from that staff account or stops an action on it; it never allows one.
+ */
+export async function tayseerLinkedMemberIds(db, actor) {
+  const id = actor?.id ? String(actor.id) : '';
+  if (!id) return [];
+  const digits = (expr) => `regexp_replace(COALESCE(${expr}, ''), '\\D', '', 'g')`;
+  const { rows } = await db.query(
+    `SELECT m.id::text AS id FROM members m WHERE m.id::text = $1
+     UNION
+     SELECT m.id::text FROM users u JOIN members m ON (
+          to_jsonb(u)->>'member_id' = m.id::text
+       OR to_jsonb(m)->>'user_id' = u.id::text
+       OR (NULLIF(BTRIM(to_jsonb(u)->>'email'), '') IS NOT NULL
+           AND LOWER(BTRIM(to_jsonb(u)->>'email')) = LOWER(BTRIM(to_jsonb(m)->>'email')))
+       OR (LENGTH(${digits("to_jsonb(u)->>'phone'")}) >= 8
+           AND RIGHT(${digits("to_jsonb(u)->>'phone'")}, 8) = RIGHT(${digits("to_jsonb(m)->>'phone'")}, 8))
+     ) WHERE u.id::text = $1`, [id]
+  );
+  return rows.map((row) => row.id);
+}
+
+/** True when the actor is the applicant (see tayseerLinkedMemberIds). */
+export async function isOwnTayseerRequest(db, memberId, actor) {
+  if (!actor?.id) return false;
+  if (memberId === actor.id) return true;
+  return (await tayseerLinkedMemberIds(db, actor)).includes(memberId);
+}
+
 export async function updateTayseerSale({ requestId, action, actor, body, file }) {
   const step = Object.hasOwn(states, action) ? states[action] : null;
   if (!step) fail('الإجراء غير معروف.', 404);
   return withRequest(requestId, async (db, request) => {
     const isMember = action === 'accept_contract';
-    if ((request.member_id === actor.id) !== isMember) fail('الإجراء غير متاح لصلاحيتك.', 403);
+    const allowed = isMember
+      ? request.member_id === actor.id
+      : !(await isOwnTayseerRequest(db, request.member_id, actor));
+    if (!allowed) fail('الإجراء غير متاح لصلاحيتك.', 403);
     if (request.status !== step.from) fail('الإجراء غير متاح في حالة الطلب الحالية.', 409);
 
     if (step.proof) await saveProof(db, requestId, step.proof, file);
@@ -70,7 +106,7 @@ export async function updateTayseerSale({ requestId, action, actor, body, file }
 
 export async function recordTayseerCollection({ requestId, actor, body, file, today, settlement = false }) {
   return withRequest(requestId, async (db, request) => {
-    if (request.member_id === actor.id) fail('الإجراء غير متاح لصلاحيتك.', 403);
+    if (await isOwnTayseerRequest(db, request.member_id, actor)) fail('الإجراء غير متاح لصلاحيتك.', 403);
     if (!['repaying', 'late', 'defaulted'].includes(request.status)) {
       fail('التحصيل متاح للعمليات القائمة بالسداد.', 409);
     }
@@ -143,7 +179,7 @@ export async function supplementTayseerRequest({ requestId, actor, body, file })
 
 export async function recordTayseerClaim({ requestId, actor, body, file }) {
   return withRequest(requestId, async (db, request) => {
-    if (request.member_id === actor.id) fail('الإجراء غير متاح لصلاحيتك.', 403);
+    if (await isOwnTayseerRequest(db, request.member_id, actor)) fail('الإجراء غير متاح لصلاحيتك.', 403);
     if (request.status !== 'defaulted') fail('إجراءات المطالبة متاحة للعمليات المتعثرة.', 409);
     const { action } = body;
     if (!['follow_up', 'note_filed', 'authority_evidence'].includes(action)) fail('حدد إجراء المطالبة.');
