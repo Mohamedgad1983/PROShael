@@ -7,6 +7,7 @@ import useActiveMemberCount from '../../hooks/useActiveMemberCount';
 import { API_BASE_URL } from '../../utils/apiConfig';
 import { formatHijri } from '../../utils/hijriDate.js';
 import { logger } from '../../utils/logger';
+import { WHATSAPP_BROADCAST_HINT,WHATSAPP_BROADCAST_LABEL,canSendWhatsAppBroadcast,formatInboxSkippedReason,formatWhatsAppBroadcastSummary,readWhatsAppBroadcastResult } from '../../utils/whatsappBroadcast';
 
 import '../../styles/SelectFix.css';
 
@@ -44,6 +45,7 @@ const NewsManagement = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [showPushModal, setShowPushModal] = useState(false);
     const [pushingNewsId, setPushingNewsId] = useState<number | null>(null);
+    const [sendWhatsApp, setSendWhatsApp] = useState(false);
     const [showToast, setShowToast] = useState(false);
 
     // Real-time member count with 10-second auto-refresh and change detection
@@ -194,20 +196,26 @@ const NewsManagement = () => {
             const token = localStorage.getItem('token');
             setPushingNewsId(newsId);
 
+            const whatsappRequested = sendWhatsApp && canSendWhatsAppBroadcast();
             const response = await axios.post(
                 `${API_URL}/news/${newsId}/push-notification`,
-                {},
+                whatsappRequested ? { send_whatsapp: true } : {},
                 { headers: { Authorization: `Bearer ${token}` } }
             );
 
             // Show success message with actual count
             const recipientCount = response.data?.recipient_count || 0;
             const successMessage = response.data?.message || `تم إرسال الإشعار إلى ${recipientCount} عضو بنجاح!`;
+            const whatsappSummary = formatWhatsAppBroadcastSummary(
+                readWhatsAppBroadcastResult(response.data, whatsappRequested)
+            );
+            const inboxNote = formatInboxSkippedReason(response.data);
 
             setTimeout(() => {
                 setPushingNewsId(null);
                 setShowPushModal(false);
-                alert(`✅ ${successMessage}\n\n📊 عدد المستلمين: ${recipientCount}`);
+                setSendWhatsApp(false);
+                alert(`✅ ${successMessage}\n\n📊 عدد المستلمين: ${recipientCount}${whatsappSummary ? `\n💬 ${whatsappSummary}` : ''}${inboxNote ? `\n⚠️ ${inboxNote}` : ''}`);
             }, 1000);
 
         } catch (error: any) {
@@ -328,7 +336,7 @@ const NewsManagement = () => {
     }
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-gray-50 to-blue-50 p-4 md:p-8" dir="rtl">
+        <div className="admin-module" dir="rtl">
             {/* Header */}
             <div className="max-w-7xl mx-auto mb-8">
                 <div className="bg-white rounded-2xl shadow-xl p-6 backdrop-blur-lg bg-opacity-90">
@@ -705,7 +713,7 @@ const NewsManagement = () => {
                             </div>
 
                             {/* Settings - FIXED DROPDOWNS */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                            <div className="admin-editor-grid grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                                 {/* Category Dropdown */}
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">
@@ -967,9 +975,25 @@ const NewsManagement = () => {
                                 </div>
                             )}
 
+                            {canSendWhatsAppBroadcast() && (
+                                <label className="flex items-start gap-3 bg-green-50 border border-green-200 rounded-lg p-3 mb-4 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        className="mt-1 h-4 w-4"
+                                        checked={sendWhatsApp}
+                                        onChange={(e) => setSendWhatsApp(e.target.checked)}
+                                        disabled={pushingNewsId !== null}
+                                    />
+                                    <span>
+                                        <span className="block font-bold text-green-900">{WHATSAPP_BROADCAST_LABEL}</span>
+                                        <span className="block text-xs text-green-800 mt-1">{WHATSAPP_BROADCAST_HINT}</span>
+                                    </span>
+                                </label>
+                            )}
+
                             <div className="flex gap-3">
                                 <button
-                                    onClick={() => setShowPushModal(false)}
+                                    onClick={() => { setShowPushModal(false); setSendWhatsApp(false); }}
                                     className="flex-1 bg-gray-100 hover:bg-gray-200 py-3 rounded-lg transition-colors font-bold"
                                 >
                                     إلغاء

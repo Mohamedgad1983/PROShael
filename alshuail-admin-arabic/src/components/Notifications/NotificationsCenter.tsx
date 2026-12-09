@@ -10,6 +10,7 @@ import { injectAnimationKeyframes,useStaggeredAnimation } from '../../utils/anim
 import { formatArabicNumber,formatArabicPercentage } from '../../utils/arabic';
 import { getResponsiveGridStyles,getResponsiveSpacing,getTouchStyles,useResponsive } from '../../utils/responsive';
 import CreateNotificationModal from './CreateNotificationModal';
+import WhatsAppQueuePanel from './WhatsAppQueuePanel';
 import NotificationBadge from './NotificationBadge';
 import NotificationFilters from './NotificationFilters';
 import NotificationsList from './NotificationsList';
@@ -401,8 +402,9 @@ const NotificationsCenter: React.FC = () => {
   );
 
   return (
-    <div style={containerStyle}>
-      <div style={headerStyle}>
+    <div className="admin-notifications" style={containerStyle}>
+      <WhatsAppQueuePanel />
+      <div className="admin-module-heading" style={headerStyle}>
         <h1 style={titleStyle}>
           <BellIcon style={{ width: '32px', height: '32px' }} />
           {ARABIC_LABELS.notificationsCenter}
@@ -419,7 +421,7 @@ const NotificationsCenter: React.FC = () => {
           </button>
 
           <button
-            style={primaryButtonStyle}
+            className="admin-primary-action" style={primaryButtonStyle}
             onClick={() => setShowCreateModal(true)}
             onMouseEnter={(e) => {
               if (!isMobile) {
@@ -450,7 +452,7 @@ const NotificationsCenter: React.FC = () => {
         </div>
       </div>
 
-      <div style={statsGridStyle}>
+      <div className="admin-notification-metrics" style={statsGridStyle}>
         <div
           style={{
             ...statCardStyle,

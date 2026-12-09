@@ -94,7 +94,7 @@ export const HijriDateInput: React.FC<HijriDateInputProps> = ({
         </label>
       )}
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="admin-date-parts grid grid-cols-3 gap-2">
         {/* Day Dropdown */}
         <select
           value={day}
