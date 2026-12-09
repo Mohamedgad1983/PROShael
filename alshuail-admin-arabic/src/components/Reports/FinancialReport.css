@@ -1,0 +1,92 @@
+@font-face { font-family: 'Fund Report Arabic'; src: url('../../assets/fonts/Tajawal-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Fund Report Arabic'; src: url('../../assets/fonts/Tajawal-Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+.financial-report-page, .financial-report-summary, .financial-report-pdf, .financial-report-download {
+  font-family: 'Fund Report Arabic', Tahoma, sans-serif !important; color: #20384b !important; line-height: 1.7 !important;
+}
+.financial-report-page { background: #f3f6f7 !important; min-height: 100vh !important; border-radius: 20px !important; color-scheme: light !important; }
+.financial-report-page h1 { color: #153448 !important; font-size: 30px !important; line-height: 1.5 !important; }
+.financial-report-metrics { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 16px !important; margin-bottom: 20px !important; }
+.financial-report-metric { background: #fff !important; border: 1px solid #dce5e7 !important; border-top: 4px solid #203f54 !important; border-radius: 14px !important; padding: 18px 22px !important; text-align: right !important; box-shadow: 0 4px 12px #19394b05 !important; }
+.financial-report-metric--navy { background: #eaf0f5 !important; border-top-color: #244c68 !important; }
+.financial-report-metric--green { background: #eaf6f1 !important; border-top-color: #16806a !important; }
+.financial-report-metric--amber { background: #fbf5e9 !important; border-top-color: #ae7929 !important; }
+.financial-report-metric--slate { background: #eef2f4 !important; border-top-color: #627b87 !important; }
+.financial-report-metric-label { color: #3f5866 !important; font-size: 16px !important; }
+.financial-report-metric-value { color: #19394c !important; font: 700 30px/1.6 'Fund Report Arabic', Tahoma, sans-serif !important; overflow-wrap: anywhere !important; }
+.financial-report-metric--green .financial-report-metric-value { color: #116b58 !important; }
+.financial-report-metric--amber .financial-report-metric-value { color: #80571b !important; }
+.financial-report-metric-detail { color: #536b77 !important; font-size: 14px !important; }
+.financial-report-progress { padding: 18px 22px !important; margin-bottom: 24px !important; border: 1px solid #dce5e7 !important; background: #fff !important; border-radius: 14px !important; }
+.financial-report-progress > div:first-child { display: flex !important; justify-content: space-between !important; margin-bottom: 12px !important; }
+.financial-report-track { height: 9px !important; border-radius: 20px !important; background: #e4eceb !important; overflow: hidden !important; }
+.financial-report-track span { display: block !important; height: 100% !important; border-radius: 20px !important; background: #16806a !important; }
+.financial-report-pdf-button { display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 8px !important; border: 1px solid #173b4e !important; background: #173b4e !important; color: white !important; border-radius: 10px !important; padding: 10px 18px !important; font: 700 15px 'Fund Report Arabic', Tahoma, sans-serif !important; cursor: pointer !important; }
+.financial-report-pdf-button:hover { background: #24566b !important; }
+.financial-report-pdf-button:focus-visible { outline: 3px solid #55aa97 !important; outline-offset: 3px !important; }
+.financial-report-pdf-button:disabled { cursor: wait !important; opacity: .6 !important; }
+.financial-report-error { color: #a32929 !important; font-size: 14px !important; }
+.financial-report-page .report-export-secondary { background: #fff !important; color: #284f61 !important; border: 1px solid #cfdddf !important; box-shadow: none !important; }
+.financial-report-page .report-export-secondary:hover { background: #eaf0f2 !important; }
+.financial-report-page table { border-collapse: collapse !important; color: #243e4c !important; font-size: 15px !important; }
+.financial-report-page thead tr { background: #e8eff2 !important; color: #24485c !important; }
+.financial-report-page th { font-weight: 700 !important; }
+.financial-report-page tbody tr:nth-child(even) { background: #f5f8f9 !important; }
+.financial-report-page tbody tr:hover { background: #edf5f3 !important; }
+.financial-report-page input { background: #fff !important; color: #20384b !important; }
+.financial-report-page .report-tab-active { background: #244c60 !important; color: #fff !important; }
+.financial-report-pdf { box-sizing: border-box !important; width: 1122px !important; height: 793px !important; padding: 30px 36px 48px !important; background: #fff !important; position: relative !important; direction: rtl !important; text-align: right !important; color-scheme: light !important; }
+.financial-report-pdf * { box-sizing: border-box !important; }
+.financial-report-pdf-header { border-bottom: 2px solid #1c7565 !important; padding-bottom: 12px !important; margin-bottom: 18px !important; }
+.financial-report-pdf-brand { color: #18735f !important; font-size: 15px !important; margin-bottom: 4px !important; }
+.financial-report-pdf h1 { color: #19394c !important; font-size: 27px !important; margin: 0 !important; line-height: 1.5 !important; }
+.financial-report-pdf p { margin: 5px 0 0 !important; color: #526976 !important; font-size: 14px !important; }
+.financial-report-pdf .financial-report-metrics { gap: 12px !important; margin-bottom: 14px !important; }
+.financial-report-pdf .financial-report-metric { padding: 10px 16px !important; box-shadow: none !important; }
+.financial-report-pdf .financial-report-metric-value { font-size: 27px !important; }
+.financial-report-pdf .financial-report-progress { padding: 10px 16px !important; margin-bottom: 16px !important; }
+.financial-report-pdf h2 { font-size: 18px !important; color: #24485c !important; margin: 0 0 8px !important; }
+.financial-report-pdf table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; font-size: 15px !important; line-height: 1.6 !important; }
+.financial-report-pdf th { color: #24485c !important; background: #e8eff2 !important; font-weight: 700 !important; }
+.financial-report-pdf th, .financial-report-pdf td { padding: 7px 10px !important; text-align: right !important; border-bottom: 1px solid #e2e9eb !important; overflow-wrap: anywhere !important; vertical-align: middle !important; }
+.financial-report-pdf tbody tr:nth-child(even) { background: #f5f8f9 !important; }
+.financial-report-pdf footer { position: absolute !important; bottom: 18px !important; right: 36px !important; left: 36px !important; display: flex !important; justify-content: space-between !important; border-top: 1px solid #dce5e7 !important; padding-top: 8px !important; font-size: 12px !important; color: #617682 !important; }
+@media (max-width: 760px) { .financial-report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; } .financial-report-metric { padding: 12px !important; } .financial-report-metric-value { font-size: 25px !important; } }
+@media (prefers-reduced-motion: reduce) { .financial-report-page * { transition: none !important; } }
+
+/* Scope exceptions to the legacy global text and compact overrides to reports only. */
+.financial-report-page h1 { color: #19394c !important; font-family: 'Fund Report Arabic', Tahoma, sans-serif !important; font-size: 30px !important; font-weight: 700 !important; }
+.financial-report-metric div { font-family: 'Fund Report Arabic', Tahoma, sans-serif !important; }
+.financial-report-page table th, .financial-report-page table td { padding: 12px 16px !important; color: #243e4c !important; font-size: 15px !important; }
+.financial-report-page .report-tab-active, .financial-report-page .report-tab-active span { color: #fff !important; background: #244c60 !important; }
+.financial-report-pdf-button svg { color: inherit !important; }
+.financial-report-pdf table th, .financial-report-pdf table td { padding: 7px 10px !important; }
+.financial-report-summary .financial-report-metric .financial-report-metric-value { font-size: 30px !important; font-weight: 700 !important; line-height: 1.6 !important; }
+.financial-report-page table thead th { background: #e8eff2 !important; color: #24485c !important; }
+.financial-report-download button.financial-report-pdf-button { background: #173b4e !important; color: #fff !important; border: 1px solid #173b4e !important; padding: 10px 18px !important; font-size: 15px !important; font-weight: 700 !important; }
+.financial-report-summary .financial-report-progress strong, .financial-report-summary .financial-report-progress b { color: #24485c !important; border: 0 !important; text-decoration: none !important; }
+
+.financial-report-pdf .financial-report-pdf-header { margin-bottom: 14px !important; }
+.financial-report-pdf .financial-report-metric { padding: 12px 16px !important; }
+.financial-report-pdf .financial-report-metric-label { font-size: 14px !important; }
+.financial-report-pdf .financial-report-metric-detail { font-size: 12px !important; }
+.financial-report-pdf .financial-report-summary .financial-report-metric .financial-report-metric-value { font-size: 26px !important; line-height: 1.5 !important; }
+.financial-report-pdf p { font-size: 12px !important; line-height: 1.8 !important; margin-bottom: 10px !important; }
+.financial-report-pdf table { font-size: 14px !important; line-height: 1.6 !important; }
+.financial-report-pdf table th, .financial-report-pdf table td { padding: 5px 10px !important; }
+.financial-report-pdf { padding: 24px 36px 48px !important; }
+.financial-report-pdf .financial-report-pdf-header { padding-bottom: 10px !important; margin-bottom: 12px !important; }
+.financial-report-pdf .financial-report-pdf-brand { line-height: 20px !important; margin-bottom: 4px !important; }
+.financial-report-pdf h1 { line-height: 36px !important; margin: 0 0 4px !important; }
+.financial-report-pdf header p { margin: 0 !important; line-height: 22px !important; }
+.financial-report-pdf .financial-report-metric { padding: 10px 16px !important; }
+.financial-report-pdf .financial-report-metric-label { line-height: 20px !important; }
+.financial-report-pdf .financial-report-metric-detail { line-height: 18px !important; }
+.financial-report-pdf .financial-report-metrics { margin-bottom: 12px !important; }
+.financial-report-pdf .financial-report-progress { padding: 10px 16px !important; margin-bottom: 14px !important; }
+.financial-report-pdf .financial-report-progress > div:first-child { margin-bottom: 8px !important; line-height: 22px !important; }
+.financial-report-pdf h2 { line-height: 26px !important; margin: 0 0 6px !important; }
+.financial-report-pdf > p { line-height: 22px !important; margin: 0 0 10px !important; }
+/* Canvas text baselines need extra space under Arabic descenders. */
+.financial-report-pdf table th, .financial-report-pdf table td { padding: 1px 10px 11px !important; }
+.financial-report-pdf table { font-size: 13px !important; }
+.financial-report-pdf table th, .financial-report-pdf table td { padding: 1px 10px 7px !important; }

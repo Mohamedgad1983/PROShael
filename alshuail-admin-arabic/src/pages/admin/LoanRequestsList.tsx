@@ -6,6 +6,8 @@
  * already-filtered data for brouj.
  */
 
+import { ReportSummary, ReportPDFButton } from '../../components/Reports/FinancialReport';
+import { programListReport } from '../../utils/programFinancialReports';
 import React,{ useEffect,useMemo,useState } from 'react';
 import {
 LoanRequest,loanService,LoanStatus,STATUS_COLORS,STATUS_LABELS_AR
@@ -88,16 +90,21 @@ const LoanRequestsList: React.FC = () => {
     return counts;
   }, [loans]);
 
+  const report = programListReport(loans, 'loan', [statusFilter ? STATUS_LABELS_AR[statusFilter] : '', yearFilter ? `السنة: ${yearFilter}` : '', search ? `بحث: ${search}` : ''].filter(Boolean).join(' · '));
+
   return (
-    <div style={{ direction: 'rtl', padding: '24px', maxWidth: 1400, margin: '0 auto' }}>
+    <div className="financial-report-page" style={{ direction: 'rtl', padding: '24px', maxWidth: 1400, margin: '0 auto' }}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontSize: '24px', fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>
-          طلبات السلف المستردة
+          تمويل السلع
         </h1>
         <p style={{ fontSize: '14px', color: '#64748b' }}>
-          إدارة طلبات السلف للموظفين الحكوميين — مراجعة، موافقة، إحالة لمؤسسة بروز الريادة، وصرف.
+          إدارة طلبات تمويل السلع — موافقة الصندوق والمؤسسة، صرف قيمة السلعة، وجدولة الأقساط حتى 12 شهراً.
         </p>
       </div>
+
+      <div style={{ marginBottom: 18 }}><ReportPDFButton report={report} disabled={loading || Boolean(error)} /></div>
+      {!loading && !error && <ReportSummary metrics={report.metrics} />}
 
       {/* status counts strip */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
@@ -200,8 +207,8 @@ const LoanRequestsList: React.FC = () => {
                 <th style={thStyle}>الحالة</th>
                 <th style={thStyle}>اسم العضو</th>
                 <th style={thStyle}>رقم الهوية</th>
-                <th style={thStyle}>المبلغ</th>
-                <th style={thStyle}>الرسوم</th>
+                <th style={thStyle}>إجمالي تمويل السلعة</th>
+                <th style={thStyle}>الرسوم التشغيلية</th>
                 <th style={thStyle}>تاريخ التقديم</th>
                 <th style={thStyle}>التفاصيل</th>
               </tr>
@@ -228,8 +235,8 @@ const LoanRequestsList: React.FC = () => {
                   </td>
                   <td style={tdStyle}>{loan.applicant_name || loan.member_full_name_ar || '—'}</td>
                   <td style={{ ...tdStyle, direction: 'ltr', textAlign: 'right' }}>{loan.national_id || '—'}</td>
-                  <td style={tdStyle}>{formatSAR(loan.loan_amount)}</td>
-                  <td style={tdStyle}>{formatSAR(loan.admin_fee_amount)}</td>
+                  <td style={tdStyle}>{formatSAR(loan.total_repayment_amount ?? loan.loan_amount)}</td>
+                  <td style={tdStyle}>{formatSAR(loan.financing_fee_amount ?? loan.admin_fee_amount)}</td>
                   <td style={tdStyle}>{formatDate(loan.created_at)}</td>
                   <td style={tdStyle}>
                     <button
