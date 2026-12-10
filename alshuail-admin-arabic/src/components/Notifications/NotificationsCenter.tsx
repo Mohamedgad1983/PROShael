@@ -11,6 +11,7 @@ import { formatArabicNumber,formatArabicPercentage } from '../../utils/arabic';
 import { getResponsiveGridStyles,getResponsiveSpacing,getTouchStyles,useResponsive } from '../../utils/responsive';
 import CreateNotificationModal from './CreateNotificationModal';
 import WhatsAppQueuePanel from './WhatsAppQueuePanel';
+import { WHATSAPP_UI_ENABLED } from '../../utils/whatsappBroadcast';
 import NotificationBadge from './NotificationBadge';
 import NotificationFilters from './NotificationFilters';
 import NotificationsList from './NotificationsList';
@@ -403,7 +404,7 @@ const NotificationsCenter: React.FC = () => {
 
   return (
     <div className="admin-notifications" style={containerStyle}>
-      <WhatsAppQueuePanel />
+      {WHATSAPP_UI_ENABLED && <WhatsAppQueuePanel />}
       <div className="admin-module-heading" style={headerStyle}>
         <h1 style={titleStyle}>
           <BellIcon style={{ width: '32px', height: '32px' }} />

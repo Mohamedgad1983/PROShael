@@ -8,8 +8,15 @@ export const WHATSAPP_BROADCAST_HINT =
 // Must match WHATSAPP_CAMPAIGN_ROLES in the backend (src/config/whatsappTemplates.js).
 export const WHATSAPP_BROADCAST_ROLES: readonly string[] = ['super_admin', 'financial_manager'];
 
+/**
+ * WhatsApp controls stay hidden until the HRwhats backend is live. Set
+ * REACT_APP_ENABLE_WHATSAPP=true in the production build on go-live day.
+ */
+export const WHATSAPP_UI_ENABLED = process.env.REACT_APP_ENABLE_WHATSAPP === 'true';
+
 /** UI hint only; the backend enforces the same role list. */
 export function canSendWhatsAppBroadcast(): boolean {
+  if (!WHATSAPP_UI_ENABLED) return false;
   try {
     const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('user') : null;
     const role = stored ? (JSON.parse(stored) as { role?: unknown }).role : null;
