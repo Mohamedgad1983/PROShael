@@ -3,7 +3,16 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 const mockQuery = jest.fn();
 const mockCreateMemberNotification = jest.fn(() => Promise.resolve({ success: true }));
 
-jest.unstable_mockModule('../../../src/services/database.js', () => ({ query: mockQuery }));
+// adjustBalance runs its reads and writes on a transaction client; route that
+// client's data statements through mockQuery so the call order stays the same.
+const mockClient = {
+  query: jest.fn((sql, params) => (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql) ? Promise.resolve({ rows: [] }) : mockQuery(sql, params))),
+  release: jest.fn(),
+};
+jest.unstable_mockModule('../../../src/services/database.js', () => ({
+  query: mockQuery,
+  getClient: jest.fn(() => Promise.resolve(mockClient)),
+}));
 jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({
   createMemberNotification: mockCreateMemberNotification,
 }));

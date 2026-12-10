@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 const mockQuery = jest.fn();
 jest.unstable_mockModule('../../../src/services/database.js', () => ({
   query: mockQuery,
+  getClient: jest.fn(),
 }));
 jest.unstable_mockModule('../../../src/utils/logger.js', () => ({
   log: { error: jest.fn(), info: jest.fn(), warn: jest.fn() },

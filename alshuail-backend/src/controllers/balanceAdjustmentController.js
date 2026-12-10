@@ -19,7 +19,7 @@
  * - financial_manager: Can make balance adjustments
  */
 
-import { query } from '../services/database.js';
+import { query, getClient } from '../services/database.js';
 import { log } from '../utils/logger.js';
 import { createMemberNotification } from '../services/notificationService.js';
 import {
@@ -38,6 +38,7 @@ const MAX_ADJUSTMENT_YEAR = SUBSCRIPTION_POLICY.END_YEAR;
  * POST /api/balance-adjustments
  */
 export const adjustBalance = async (req, res) => {
+  let client;
   try {
     const {
       member_id,
@@ -102,13 +103,20 @@ export const adjustBalance = async (req, res) => {
       });
     }
 
-    // Get current member data
-    const memberResult = await query(
-      'SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1',
+    // The read-modify-write below runs in one transaction with the member row
+    // locked, so concurrent adjustments cannot overwrite each other and the
+    // member, subscription and audit writes commit together or not at all.
+    client = await getClient();
+    await client.query('BEGIN');
+
+    // Get current member data (locked for update)
+    const memberResult = await client.query(
+      'SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1 FOR UPDATE',
       [member_id]
     );
 
     if (!memberResult.rows || memberResult.rows.length === 0) {
+      await client.query('ROLLBACK');
       log.error('Balance adjustment: Member not found', { member_id });
       return res.status(404).json({
         success: false,
@@ -172,15 +180,15 @@ export const adjustBalance = async (req, res) => {
 
     memberUpdateValues.push(member_id);
 
-    // Start transaction: Update member balance
-    await query(
+    // Update member balance
+    await client.query(
       `UPDATE members SET ${memberUpdateFields.join(', ')} WHERE id = $${paramIndex}`,
       memberUpdateValues
     );
 
     // Update subscription if exists
-    const subscriptionResult = await query(
-      'SELECT id, current_balance FROM subscriptions WHERE member_id = $1',
+    const subscriptionResult = await client.query(
+      'SELECT id, current_balance FROM subscriptions WHERE member_id = $1 FOR UPDATE',
       [member_id]
     );
 
@@ -189,7 +197,7 @@ export const adjustBalance = async (req, res) => {
       const monthsPaidAhead = subscriptionMonthsFromBalance(newBalance);
       const status = subscriptionStatusFromBalance(newBalance);
 
-      await query(
+      await client.query(
         `UPDATE subscriptions
          SET current_balance = $1,
              months_paid_ahead = $2,
@@ -209,7 +217,7 @@ export const adjustBalance = async (req, res) => {
     }
 
     // Create audit record
-    const auditResult = await query(
+    const auditResult = await client.query(
       `INSERT INTO balance_adjustments (
         member_id, adjustment_type, amount, previous_balance, new_balance,
         target_year, target_month, reason, notes, adjusted_by,
@@ -237,7 +245,7 @@ export const adjustBalance = async (req, res) => {
     const adjustment = auditResult.rows[0];
 
     // Also log to financial_audit_trail for comprehensive tracking
-    await query(
+    await client.query(
       `INSERT INTO financial_audit_trail (
         user_id, operation, resource_type, resource_id,
         previous_value, new_value, metadata, ip_address
@@ -253,6 +261,8 @@ export const adjustBalance = async (req, res) => {
         req.ip
       ]
     );
+
+    await client.query('COMMIT');
 
     log.info('Balance adjustment successful', {
       member_id,
@@ -309,6 +319,9 @@ export const adjustBalance = async (req, res) => {
     });
 
   } catch (error) {
+    if (client) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
     log.error('Balance adjustment error', { error: error.message, stack: error.stack });
     res.status(500).json({
       success: false,
@@ -316,6 +329,10 @@ export const adjustBalance = async (req, res) => {
       message_en: 'Failed to adjust balance',
       details: error.message
     });
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 };
 
@@ -498,8 +515,32 @@ export const bulkRestoreBalances = async (req, res) => {
       skipped: []
     };
 
-    for (const member of members) {
+    for (const listedMember of members) {
+      // Each member is restored in its own transaction: the row is re-read
+      // under a lock, and the member, subscription and audit writes commit
+      // together. A failure rolls back only that member.
+      let member = listedMember;
+      let memberClient;
       try {
+        memberClient = await getClient();
+        await memberClient.query('BEGIN');
+
+        const lockedResult = await memberClient.query(
+          `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+           FROM members WHERE id = $1 FOR UPDATE`,
+          [listedMember.id]
+        );
+        if (!lockedResult.rows || lockedResult.rows.length === 0) {
+          await memberClient.query('ROLLBACK');
+          results.skipped.push({
+            member_id: listedMember.id,
+            name: listedMember.full_name,
+            reason: 'Member no longer exists'
+          });
+          continue;
+        }
+        member = lockedResult.rows[0];
+
         // Calculate total balance from yearly payments
         let calculatedBalance = 0;
 
@@ -523,6 +564,7 @@ export const bulkRestoreBalances = async (req, res) => {
 
         // Skip if balance already matches
         if (Math.abs(calculatedBalance - previousBalance) < 0.01) {
+          await memberClient.query('ROLLBACK');
           results.skipped.push({
             member_id: member.id,
             name: member.full_name,
@@ -532,7 +574,7 @@ export const bulkRestoreBalances = async (req, res) => {
         }
 
         // Update member balance
-        await query(
+        await memberClient.query(
           `UPDATE members
            SET balance = $1, current_balance = $1, total_balance = $1,
                total_paid = $1, is_compliant = ($1 >= $2),
@@ -546,7 +588,7 @@ export const bulkRestoreBalances = async (req, res) => {
         const monthsPaidAhead = subscriptionMonthsFromBalance(calculatedBalance);
         const status = subscriptionStatusFromBalance(calculatedBalance);
 
-        await query(
+        await memberClient.query(
           `UPDATE subscriptions
            SET current_balance = $1,
                months_paid_ahead = $2,
@@ -565,7 +607,7 @@ export const bulkRestoreBalances = async (req, res) => {
         );
 
         // Create audit record
-        await query(
+        await memberClient.query(
           `INSERT INTO balance_adjustments (
             member_id, adjustment_type, amount, previous_balance, new_balance,
             target_year, reason, notes, adjusted_by, adjusted_by_email,
@@ -587,6 +629,8 @@ export const bulkRestoreBalances = async (req, res) => {
           ]
         );
 
+        await memberClient.query('COMMIT');
+
         results.success.push({
           member_id: member.id,
           name: member.full_name,
@@ -595,11 +639,18 @@ export const bulkRestoreBalances = async (req, res) => {
         });
 
       } catch (memberError) {
+        if (memberClient) {
+          await memberClient.query('ROLLBACK').catch(() => {});
+        }
         results.failed.push({
           member_id: member.id,
           name: member.full_name,
           error: memberError.message
         });
+      } finally {
+        if (memberClient) {
+          memberClient.release();
+        }
       }
     }
 
