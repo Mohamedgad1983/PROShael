@@ -175,6 +175,15 @@ CREATE TABLE expenses (
   created_by UUID,
   approved_by UUID,
   approved_at TIMESTAMPTZ,
+  description_en TEXT,
+  approval_notes TEXT,
+  updated_by UUID,
+  rejection_reason TEXT,
+  rejected_by UUID,
+  rejected_at TIMESTAMP WITHOUT TIME ZONE,
+  deleted_by UUID,
+  deleted_at TIMESTAMP WITHOUT TIME ZONE,
+  receipt_image_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
