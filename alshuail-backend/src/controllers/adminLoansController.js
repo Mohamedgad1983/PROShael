@@ -7,8 +7,9 @@
  *                  approve / reject / forward to Brouj / record disbursement.
  *
  *   2. Brouj partner (brouj_partner role) — sees ONLY requests forwarded to
- *                  Brouj. Their action: upload Najiz acknowledgment. They
- *                  cannot approve/reject the request itself.
+ *                  Brouj (plus their final outcomes). They record an explicit
+ *                  institution approve/reject decision, then upload the Najiz
+ *                  acknowledgment.
  *
  * Filtering for Brouj is enforced server-side via `req.user.role`, so the
  * client UI can't bypass it.
@@ -65,7 +66,23 @@ function statusFilterForRole(user) {
     // include final states so they can see their completed work
     LOAN_STATUS.READY_FOR_DISBURSEMENT,
     LOAN_STATUS.COMPLETED,
+    LOAN_STATUS.REJECTED,
   ];
+}
+
+// Brouj sees rejected loans only when they were forwarded to it; loans the
+// fund rejected during its own review (with members' documents) stay hidden.
+export const BROUJ_REJECTED_SCOPE = "(lr.status <> 'rejected' OR lr.forwarded_to_brouj_at IS NOT NULL)";
+
+const MIN_REJECTION_REASON_LENGTH = 5;
+const REJECTION_REASON_MESSAGE = 'يجب كتابة سبب واضح للرفض لا يقل عن 5 أحرف';
+
+function rejectionReasonError(res) {
+  return res.status(400).json({
+    success: false,
+    code: 'REASON_REQUIRED',
+    message: REJECTION_REASON_MESSAGE,
+  });
 }
 
 async function fetchDocuments(loanId) {
@@ -161,6 +178,8 @@ export const listLoans = async (req, res) => {
     if (broujStatuses) {
       conditions.push(`lr.status = ANY($${p++}::text[])`);
       params.push(broujStatuses);
+      // A loan the fund rejected before forwarding it is not the institution's.
+      conditions.push(BROUJ_REJECTED_SCOPE);
     }
 
     if (status) {
@@ -211,6 +230,7 @@ export const getLoan = async (req, res) => {
     if (broujStatuses) {
       conditions.push(`lr.status = ANY($2::text[])`);
       params.push(broujStatuses);
+      conditions.push(BROUJ_REJECTED_SCOPE);
     }
     const { rows } = await query(
       `SELECT lr.*, m.phone AS member_phone, m.full_name_ar AS member_full_name_ar
@@ -281,13 +301,7 @@ export const rejectLoan = async (req, res) => {
   try {
     if (isBrouj(req.user)) {return res.status(403).json({ success: false, error: 'غير مسموح' });}
     const reason = String(req.body?.reason || '').trim();
-    if (reason.length < 5) {
-      return res.status(400).json({
-        success: false,
-        code: 'REASON_REQUIRED',
-        message: 'يجب كتابة سبب واضح للرفض لا يقل عن 5 أحرف',
-      });
-    }
+    if (reason.length < MIN_REJECTION_REASON_LENGTH) {return rejectionReasonError(res);}
     const updated = await transitionStatus({
       loanId: req.params.id,
       toStatus: LOAN_STATUS.REJECTED,
@@ -521,6 +535,57 @@ export const recordDisbursement = async (req, res) => {
 };
 
 // ─── Brouj-side actions ────────────────────────────────────────────────────────
+
+/**
+ * Institution decision: approve a forwarded request and begin processing.
+ * Only valid while the request is waiting for the institution's decision.
+ */
+export const broujApprove = async (req, res) => {
+  try {
+    if (!canDoBroujActions(req.user)) {return res.status(403).json({ success: false, error: 'مخصص لبروز الريادة' });}
+    const note = String(req.body?.note || '').trim();
+    const updated = await transitionStatus({
+      loanId: req.params.id,
+      toStatus: LOAN_STATUS.BROUJ_PROCESSING,
+      changedById: req.user.id,
+      note: note || 'موافقة مؤسسة بروز الريادة وبدء المعالجة',
+      allowedFrom: [LOAN_STATUS.FORWARDED_TO_BROUJ],
+      extraUpdates: { processed_by_brouj_id: req.user.id },
+    });
+    return res.json({ success: true, data: updated });
+  } catch (err) {
+    return handleTransitionError(res, err);
+  }
+};
+
+/**
+ * Institution decision: reject with a mandatory, auditable reason. Allowed
+ * only while the request is in the institution's hands (before Najiz upload);
+ * later-stage rejections stay with the fund.
+ */
+export const broujReject = async (req, res) => {
+  try {
+    if (!canDoBroujActions(req.user)) {return res.status(403).json({ success: false, error: 'مخصص لبروز الريادة' });}
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < MIN_REJECTION_REASON_LENGTH) {return rejectionReasonError(res);}
+    const updated = await transitionStatus({
+      loanId: req.params.id,
+      toStatus: LOAN_STATUS.REJECTED,
+      changedById: req.user.id,
+      note: `رفض المؤسسة: ${reason}`,
+      allowedFrom: [LOAN_STATUS.FORWARDED_TO_BROUJ, LOAN_STATUS.BROUJ_PROCESSING],
+      extraUpdates: {
+        rejection_reason: reason,
+        rejected_at: new Date(),
+        rejected_by_id: req.user.id,
+        processed_by_brouj_id: req.user.id,
+      },
+    });
+    return res.json({ success: true, data: updated });
+  } catch (err) {
+    return handleTransitionError(res, err);
+  }
+};
 
 export const broujUploadNajiz = async (req, res) => {
   try {

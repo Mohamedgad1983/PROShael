@@ -8,7 +8,7 @@
  *   • status timeline
  *   • role-aware action panel:
  *       Fund staff:   start review → approve / reject → forward → disburse
- *       Brouj:        upload Najiz acknowledgment
+ *       Institution:  explicit approve / reject (with reason) → upload Najiz
  *
  * The component is intentionally self-contained — no Redux/Context — so it
  * stays easy to drop into other admin pages later.
@@ -91,13 +91,23 @@ export const fileUrl = (path?: string | null) => {
   }
 };
 
+// Must match the backend's minimum rejection-reason length.
+const MIN_REJECTION_REASON_LENGTH = 5;
+
+// Stages where the institution may still record its own rejection
+// (mirrors the backend's allowedFrom for /brouj/loans/:id/reject).
+const INSTITUTION_DECISION_STATUSES: LoanStatus[] = ['forwarded_to_brouj', 'brouj_processing'];
+
 const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
   const [loan, setLoan] = useState<LoanRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectBox, setShowRejectBox] = useState(false);
+  // Who is rejecting: the fund, or the institution recording its decision.
+  const [rejectMode, setRejectMode] = useState<'fund' | 'institution'>('fund');
   const [disburseAmount, setDisburseAmount] = useState('');
   const [showDisburseBox, setShowDisburseBox] = useState(false);
   const [installmentCount, setInstallmentCount] = useState('10');
@@ -142,17 +152,32 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
 
   // ─── action runners ─────────────────────────────────────────────────────────
 
-  const runAction = async (label: string, fn: () => Promise<unknown>) => {
+  const runAction = async (
+    label: string,
+    fn: () => Promise<unknown>,
+    successMessage?: string
+  ): Promise<boolean> => {
     setActionInFlight(label);
+    setError(null);
+    setInfo(null);
     try {
       await fn();
+      if (successMessage) setInfo(successMessage);
       await refresh();
+      return true;
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'فشل تنفيذ الإجراء';
-      alert(msg);
+      setError(msg);
+      return false;
     } finally {
       setActionInFlight(null);
     }
+  };
+
+  const openRejectBox = (mode: 'fund' | 'institution') => {
+    setRejectMode(mode);
+    setRejectReason('');
+    setShowRejectBox(true);
   };
 
   // Visible action buttons depend on (role, current status). This single
@@ -202,15 +227,36 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
       if (!['completed', 'rejected', 'cancelled'].includes(status)) {
         buttons.push(
           <ActionButton key="reject" tone="danger" loading={actionInFlight === 'reject'}
-            onClick={() => setShowRejectBox(true)}>
-            رفض الطلب
+            onClick={() => openRejectBox('fund')}>
+            {brouj && INSTITUTION_DECISION_STATUSES.includes(status) ? 'رفض الطلب (الصندوق)' : 'رفض الطلب'}
           </ActionButton>
         );
       }
     }
 
     if (brouj) {
-      if (status === 'forwarded_to_brouj' || status === 'brouj_processing') {
+      // The institution records an explicit, auditable decision first.
+      if (status === 'forwarded_to_brouj') {
+        buttons.push(
+          <ActionButton key="institution-approve" tone="success" loading={actionInFlight === 'institution-approve'}
+            onClick={() => runAction(
+              'institution-approve',
+              () => loanService.broujApprove(loanId),
+              'تم تسجيل موافقة المؤسسة وبدء المعالجة'
+            )}>
+            موافقة المؤسسة وبدء المعالجة
+          </ActionButton>
+        );
+      }
+      if (INSTITUTION_DECISION_STATUSES.includes(status)) {
+        buttons.push(
+          <ActionButton key="institution-reject" tone="danger" loading={actionInFlight === 'institution-reject'}
+            onClick={() => openRejectBox('institution')}>
+            رفض المؤسسة مع ذكر السبب
+          </ActionButton>
+        );
+      }
+      if (status === 'brouj_processing') {
         buttons.push(
           <ActionButton key="najiz" tone="primary" loading={actionInFlight === 'najiz'}
             onClick={() => najizInputRef.current?.click()}>
@@ -253,6 +299,7 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
         <div style={modalBody}>
           {loading && <div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>جاري التحميل…</div>}
           {error && <div style={errorBox}>{error}</div>}
+          {info && <div style={successBox}>{info}</div>}
 
           {loan && (
             <>
@@ -399,7 +446,12 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
 
                 {showRejectBox && (
                   <div style={inlineBoxStyle}>
-                    <div style={{ marginBottom: 8, fontWeight: 600 }}>سبب الرفض</div>
+                    <div style={{ marginBottom: 5, fontWeight: 700 }}>
+                      {rejectMode === 'institution' ? 'سبب رفض المؤسسة' : 'سبب الرفض'}
+                    </div>
+                    <div style={{ marginBottom: 8, color: '#64748b', fontSize: 12 }}>
+                      السبب إلزامي (5 أحرف على الأقل)، ويُحفظ في سجل الطلب ويظهر للعضو.
+                    </div>
                     <textarea
                       value={rejectReason}
                       onChange={(e) => setRejectReason(e.target.value)}
@@ -410,15 +462,28 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
                     <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                       <ActionButton
                         tone="danger"
-                        loading={actionInFlight === 'reject'}
+                        loading={actionInFlight === 'reject' || actionInFlight === 'institution-reject'}
                         onClick={async () => {
-                          if (!rejectReason.trim()) {
-                            alert('يرجى كتابة سبب الرفض');
+                          const reason = rejectReason.trim();
+                          if (reason.length < MIN_REJECTION_REASON_LENGTH) {
+                            setError('اكتب سبباً واضحاً للرفض لا يقل عن 5 أحرف');
                             return;
                           }
-                          await runAction('reject', () => loanService.reject(loanId, rejectReason.trim()));
-                          setShowRejectBox(false);
-                          setRejectReason('');
+                          const ok = rejectMode === 'institution'
+                            ? await runAction(
+                              'institution-reject',
+                              () => loanService.broujReject(loanId, reason),
+                              'تم تسجيل رفض المؤسسة وإبلاغ العضو بالسبب'
+                            )
+                            : await runAction(
+                              'reject',
+                              () => loanService.reject(loanId, reason),
+                              'تم رفض الطلب وإبلاغ العضو بالسبب'
+                            );
+                          if (ok) {
+                            setShowRejectBox(false);
+                            setRejectReason('');
+                          }
                         }}
                       >
                         تأكيد الرفض
@@ -681,6 +746,17 @@ const errorBox: React.CSSProperties = {
   padding: 12,
   borderRadius: 8,
   fontSize: 14,
+  marginBottom: 12,
+};
+
+const successBox: React.CSSProperties = {
+  background: '#dcfce7',
+  color: '#166534',
+  padding: 12,
+  border: '1px solid #86efac',
+  borderRadius: 8,
+  fontSize: 14,
+  marginBottom: 12,
 };
 
 const inlineBoxStyle: React.CSSProperties = {

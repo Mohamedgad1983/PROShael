@@ -22,6 +22,21 @@ const getAuthenticatedMemberId = (req) => (
   req.user?.id || req.user?.memberId || req.user?.member_id || req.user?.user_id
 );
 
+/**
+ * SQL predicate selecting the notifications that belong to a member and are
+ * still visible. A member's inbox rows may be keyed by notifications.member_id,
+ * by notifications.user_id holding the member id, or by user_id pointing at a
+ * users row linked to the member (users.member_id). Soft-deleted rows
+ * (deleted_at set) are never shown or modified.
+ *
+ * @param {string} ref - positional parameter holding the member id, e.g. '$1'
+ */
+export const memberNotificationScope = (ref) => `deleted_at IS NULL AND (
+  member_id = ${ref} OR user_id = ${ref} OR user_id IN (
+    SELECT id FROM users WHERE member_id = ${ref}
+  )
+)`;
+
 const defaultNotificationPreferences = () => Object.fromEntries(
   NOTIFICATION_PREFERENCE_COLUMNS.map((column) => [column, true])
 );
@@ -45,7 +60,7 @@ export const getMemberNotifications = async (req, res) => {
               is_read, created_at, related_id, related_type, icon, action_url,
               metadata
        FROM notifications
-       WHERE member_id = $1 OR user_id = $1
+       WHERE ${memberNotificationScope('$1')}
        ORDER BY created_at DESC
        LIMIT 50`,
       [memberId]
@@ -122,7 +137,7 @@ export const getNotificationSummary = async (req, res) => {
     const memberId = getAuthenticatedMemberId(req);
 
     const { rows: notifications } = await query(
-      'SELECT type, is_read FROM notifications WHERE member_id = $1 OR user_id = $1',
+      `SELECT type, is_read FROM notifications WHERE ${memberNotificationScope('$1')}`,
       [memberId]
     );
 
@@ -171,7 +186,7 @@ export const markNotificationAsRead = async (req, res) => {
     const { rows } = await query(
       `UPDATE notifications
        SET is_read = true, read = true, read_at = $1
-       WHERE id = $2 AND (member_id = $3 OR user_id = $3)
+       WHERE id = $2 AND ${memberNotificationScope('$3')}
        RETURNING *`,
       [new Date().toISOString(), id, memberId]
     );
@@ -211,7 +226,7 @@ export const markAllNotificationsAsRead = async (req, res) => {
     const { rowCount } = await query(
       `UPDATE notifications
        SET is_read = true, read = true, read_at = $1
-       WHERE (member_id = $2 OR user_id = $2) AND is_read = false`,
+       WHERE ${memberNotificationScope('$2')} AND is_read = false`,
       [new Date().toISOString(), memberId]
     );
 
@@ -239,8 +254,11 @@ export const deleteNotification = async (req, res) => {
     const { id } = req.params;
     const memberId = getAuthenticatedMemberId(req);
 
+    // Soft delete: keep the row for audit/delivery history, hide it from the inbox.
     await query(
-      'DELETE FROM notifications WHERE id = $1 AND (member_id = $2 OR user_id = $2)',
+      `UPDATE notifications
+          SET deleted_at = NOW()
+        WHERE id = $1 AND ${memberNotificationScope('$2')}`,
       [id, memberId]
     );
 

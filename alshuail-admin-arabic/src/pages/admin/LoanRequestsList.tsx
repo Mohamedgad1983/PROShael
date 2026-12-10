@@ -10,7 +10,7 @@ import { ReportSummary, ReportPDFButton } from '../../components/Reports/Financi
 import { programListReport } from '../../utils/programFinancialReports';
 import React,{ useEffect,useMemo,useState } from 'react';
 import {
-LoanRequest,loanService,LoanStatus,STATUS_COLORS,STATUS_LABELS_AR
+BROUJ_VISIBLE_STATUSES,currentLoanUserRole,LoanRequest,loanService,LoanStatus,STATUS_COLORS,STATUS_LABELS_AR
 } from '../../services/loanService';
 import LoanRequestDetail from './LoanRequestDetail';
 
@@ -57,6 +57,13 @@ const LoanRequestsList: React.FC = () => {
 
   // detail drawer
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // The institution only sees its own stages (and rejected outcomes); don't
+  // offer filters for fund-only stages that the server never returns to it.
+  const visibleStatuses = useMemo<LoanStatus[]>(
+    () => (currentLoanUserRole() === 'brouj_partner' ? BROUJ_VISIBLE_STATUSES : ALL_STATUSES),
+    []
+  );
 
   const refresh = async () => {
     setLoading(true);
@@ -108,7 +115,7 @@ const LoanRequestsList: React.FC = () => {
 
       {/* status counts strip */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-        {ALL_STATUSES.map((s) => {
+        {visibleStatuses.map((s) => {
           const count = groupCounts[s] || 0;
           if (count === 0) return null;
           return (
@@ -140,7 +147,7 @@ const LoanRequestsList: React.FC = () => {
           style={selectStyle}
         >
           <option value="">كل الحالات</option>
-          {ALL_STATUSES.map((s) => (
+          {visibleStatuses.map((s) => (
             <option key={s} value={s}>{STATUS_LABELS_AR[s]}</option>
           ))}
         </select>

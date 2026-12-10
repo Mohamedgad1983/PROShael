@@ -896,8 +896,14 @@ export const getMemberNotifications = async (req, res) => {
     const { page = 1, limit = 20, unread_only = false } = req.query;
     const offset = (page - 1) * limit;
 
-    // Build dynamic WHERE clause
-    const conditions = ['user_id = $1'];
+    // Build dynamic WHERE clause. A member's notifications may be keyed by
+    // member_id, by user_id holding the member id, or by user_id of a users
+    // row linked to the member; soft-deleted rows are hidden.
+    const conditions = [`deleted_at IS NULL AND (
+      member_id = $1 OR user_id = $1 OR user_id IN (
+        SELECT id FROM users WHERE member_id = $1
+      )
+    )`];
     const params = [memberId];
     let paramIndex = 2;
 

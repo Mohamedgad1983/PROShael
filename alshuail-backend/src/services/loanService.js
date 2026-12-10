@@ -91,8 +91,8 @@ const ALLOWED_TRANSITIONS = {
 
 /**
  * Push-notification template per status. Statuses NOT in this map are silent —
- * either back-office churn the member doesn't need to see (`brouj_processing`)
- * or actions the member performed themselves (`cancelled`).
+ * actions the member performed themselves (`cancelled`). `brouj_processing`
+ * is the institution's explicit approval, so the member is told about it.
  *
  * Sent fire-and-forget AFTER the transition COMMIT — failures are logged but
  * never roll back the status change.
@@ -109,6 +109,10 @@ const STATUS_NOTIFICATIONS = {
   [LOAN_STATUS.FORWARDED_TO_BROUJ]: {
     title: 'تم تحويل الطلب للمؤسسة',
     body: (loan) => `تم تحويل طلب تمويل السلع رقم ${loan.sequence_number} لمؤسسة بروز الريادة لاستكمال الإجراءات عبر منصة ناجز.`,
+  },
+  [LOAN_STATUS.BROUJ_PROCESSING]: {
+    title: 'وافقت المؤسسة على طلبك',
+    body: (loan) => `وافقت مؤسسة بروز الريادة على طلب تمويل السلع رقم ${loan.sequence_number} وبدأت استكمال الإجراءات.`,
   },
   [LOAN_STATUS.NAJIZ_UPLOADED]: {
     title: 'تم تجهيز إقرار ناجز',
@@ -686,6 +690,7 @@ export async function transitionStatus({
   changedById,
   note,
   extraUpdates = {},
+  allowedFrom = null,
 }) {
   const client = await getClient();
   try {
@@ -703,7 +708,10 @@ export async function transitionStatus({
     const fromStatus = current[0].status;
 
     const allowed = ALLOWED_TRANSITIONS[fromStatus] || [];
-    if (!allowed.includes(toStatus)) {
+    // `allowedFrom` lets a caller narrow the state machine further for its
+    // own audience (e.g. the institution may only decide on forwarded requests).
+    const fromPermitted = !Array.isArray(allowedFrom) || allowedFrom.includes(fromStatus);
+    if (!allowed.includes(toStatus) || !fromPermitted) {
       const e = new Error(`Illegal transition ${fromStatus} → ${toStatus}`);
       e.code = 'ILLEGAL_TRANSITION';
       throw e;

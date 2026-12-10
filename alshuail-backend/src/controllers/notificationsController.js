@@ -453,7 +453,7 @@ export const getMemberNotifications = async (req, res) => {
 
     const member = memberRows[0];
 
-    const conditions = ['member_id = $1'];
+    const conditions = ['member_id = $1', 'deleted_at IS NULL'];
     const params = [memberId];
     let paramIndex = 2;
 

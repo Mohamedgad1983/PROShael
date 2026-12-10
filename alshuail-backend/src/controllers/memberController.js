@@ -174,7 +174,7 @@ export const getMemberNotifications = async (req, res) => {
     const { type, limit = 50 } = req.query;
 
     // Build dynamic query
-    const conditions = ['(member_id = $1 OR member_id IS NULL)'];
+    const conditions = ['(member_id = $1 OR member_id IS NULL)', 'deleted_at IS NULL'];
     const params = [memberId];
     let paramIndex = 2;
 

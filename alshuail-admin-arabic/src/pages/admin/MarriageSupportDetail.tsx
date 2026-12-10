@@ -576,8 +576,8 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
 
   const onReject = async () => {
     const normalizedReason = normalizeReason(rejectionReason);
-    if (!isMeaningfulReason(normalizedReason)) {
-      setRejectionError('اكتب سبباً واضحاً من ثلاثة أحرف أو أرقام مفيدة على الأقل.');
+    if (!isMeaningfulReason(normalizedReason) || normalizedReason.length < 5) {
+      setRejectionError('اكتب سبباً واضحاً للرفض لا يقل عن 5 أحرف.');
       return;
     }
 

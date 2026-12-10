@@ -717,7 +717,7 @@ router.get('/notifications/my', authenticateToken, async (req, res) => {
 
         let sqlQuery = `
             SELECT * FROM notifications
-            WHERE member_id = $1
+            WHERE member_id = $1 AND deleted_at IS NULL
         `;
         const params = [member_id];
 
@@ -756,7 +756,7 @@ router.patch('/notifications/:id/read', authenticateToken, async (req, res) => {
         await query(
             `UPDATE notifications
              SET is_read = true, read_at = $1
-             WHERE id = $2 AND member_id = $3`,
+             WHERE id = $2 AND member_id = $3 AND deleted_at IS NULL`,
             [new Date(), id, member_id]
         );
 
@@ -785,7 +785,7 @@ router.patch('/notifications/mark-all-read', authenticateToken, async (req, res)
         await query(
             `UPDATE notifications
              SET is_read = true, read_at = $1
-             WHERE member_id = $2 AND is_read = false`,
+             WHERE member_id = $2 AND is_read = false AND deleted_at IS NULL`,
             [new Date(), member_id]
         );
 
@@ -811,24 +811,11 @@ router.get('/notifications/unread-count', authenticateToken, async (req, res) =>
 
         const member_id = userResult.rows[0].member_id;
 
-        // Try RPC first
-        try {
-            const rpcResult = await query(
-                'SELECT get_unread_count($1) as count',
-                [member_id]
-            );
-
-            if (rpcResult.rows.length > 0) {
-                return res.json({ unread_count: rpcResult.rows[0].count });
-            }
-        } catch (e) {
-            // Fallback to direct query
-        }
-
-        // Fallback: Direct query
+        // Count directly: the get_unread_count() database function predates
+        // soft delete and would include notifications the member deleted.
         const result = await query(
             `SELECT COUNT(*) as count FROM notifications
-             WHERE member_id = $1 AND is_read = false`,
+             WHERE member_id = $1 AND is_read = false AND deleted_at IS NULL`,
             [member_id]
         );
 

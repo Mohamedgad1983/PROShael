@@ -56,7 +56,9 @@ describe('native iOS member notification contract', () => {
 
     await getMemberNotifications({ user: { memberId: 'member-id' } }, res);
 
-    expect(mockQuery.mock.calls[0][0]).toContain('WHERE member_id = $1 OR user_id = $1');
+    expect(mockQuery.mock.calls[0][0]).toContain('member_id = $1 OR user_id = $1');
+    expect(mockQuery.mock.calls[0][0]).toContain('SELECT id FROM users WHERE member_id = $1');
+    expect(mockQuery.mock.calls[0][0]).toContain('deleted_at IS NULL');
     expect(mockQuery.mock.calls[0][1]).toEqual(['member-id']);
     expect(res.body.data.notifications.other).toHaveLength(1);
     expect(res.body.data.notifications.other[0]).toEqual(expect.objectContaining({
@@ -79,7 +81,8 @@ describe('native iOS member notification contract', () => {
     }, res);
 
     expect(mockQuery.mock.calls[0][0]).toContain('SET is_read = true, read = true');
-    expect(mockQuery.mock.calls[0][0]).toContain('(member_id = $3 OR user_id = $3)');
+    expect(mockQuery.mock.calls[0][0]).toContain('member_id = $3 OR user_id = $3');
+    expect(mockQuery.mock.calls[0][0]).toContain('deleted_at IS NULL');
     expect(mockQuery.mock.calls[0][1].slice(1)).toEqual(['notification-id', 'member-id']);
     expect(res.body.success).toBe(true);
   });

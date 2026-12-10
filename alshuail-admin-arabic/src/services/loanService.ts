@@ -141,18 +141,21 @@ export interface LoanListFilters {
  * `/api/brouj/loans`. Both endpoints accept the same query params and the
  * server enforces the brouj filter — so this is just URL selection.
  */
-function urlBase(): string {
-  let role = '';
+export function currentLoanUserRole(): string {
   try {
     const userData = localStorage.getItem('user_data') || localStorage.getItem('user');
     if (userData) {
       const u = JSON.parse(userData);
-      role = u?.role || u?.user?.role || '';
+      return u?.role || u?.user?.role || '';
     }
   } catch {
     // ignore — default to admin path
   }
-  return role === 'brouj_partner' ? '/brouj/loans' : '/admin/loans';
+  return '';
+}
+
+function urlBase(): string {
+  return currentLoanUserRole() === 'brouj_partner' ? '/brouj/loans' : '/admin/loans';
 }
 
 // ─── api ──────────────────────────────────────────────────────────────────────
@@ -229,6 +232,24 @@ export const loanService = {
   },
 
   // ─── Brouj-side actions ──────────────────────────────────────────────────────
+  /** Institution decision: approve a forwarded request and start processing. */
+  async broujApprove(id: string, note?: string): Promise<LoanRequest> {
+    const res = await client.post<ApiEnvelope<LoanRequest>>(`/brouj/loans/${id}/approve`, { note });
+    if (!res.data.success || !res.data.data) {
+      throw new Error(res.data.message || res.data.error || 'فشل اعتماد المؤسسة');
+    }
+    return res.data.data;
+  },
+
+  /** Institution decision: reject with a mandatory reason (min 5 chars server-side). */
+  async broujReject(id: string, reason: string): Promise<LoanRequest> {
+    const res = await client.post<ApiEnvelope<LoanRequest>>(`/brouj/loans/${id}/reject`, { reason });
+    if (!res.data.success || !res.data.data) {
+      throw new Error(res.data.message || res.data.error || 'فشل رفض المؤسسة');
+    }
+    return res.data.data;
+  },
+
   async broujUploadNajiz(id: string, file: File): Promise<LoanRequest> {
     const form = new FormData();
     form.append('najiz_acknowledgment', file);
@@ -266,7 +287,7 @@ export const STATUS_LABELS_AR: Record<LoanStatus, string> = {
   under_fund_review: 'قيد المراجعة',
   approved_by_fund: 'تمت الموافقة الأولية',
   forwarded_to_brouj: 'محال إلى بروز الريادة',
-  brouj_processing: 'قيد المعالجة',
+  brouj_processing: 'وافقت المؤسسة — قيد المعالجة',
   najiz_uploaded: 'تم رفع إقرار ناجز',
   fee_collected: 'تم استكمال المعالجة',
   ready_for_disbursement: 'جاهز للصرف',
@@ -301,6 +322,20 @@ export const DOCUMENT_LABELS_AR: Record<string, string> = {
 export function isFundRole(role?: string): boolean {
   return ['super_admin', 'admin', 'financial_manager'].includes(role || '');
 }
+
+/**
+ * Statuses the brouj_partner list returns (mirrors the backend's
+ * statusFilterForRole), including rejected so institution rejections stay visible.
+ */
+export const BROUJ_VISIBLE_STATUSES: LoanStatus[] = [
+  'forwarded_to_brouj',
+  'brouj_processing',
+  'najiz_uploaded',
+  'fee_collected',
+  'ready_for_disbursement',
+  'completed',
+  'rejected',
+];
 
 export function isBroujRole(role?: string): boolean {
   // The backend deliberately allows super_admin to complete the Brouj stage
