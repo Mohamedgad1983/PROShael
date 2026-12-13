@@ -11,6 +11,21 @@
 //     "السلام عليكم،\nإعلان من صندوق عائلة شعيل:\n*{{1}}*\n{{2}}\nللمزيد افتح تطبيق الصندوق."
 //   staff (UTILITY):
 //     "تنبيه لفريق صندوق عائلة شعيل:\n*{{1}}*\n{{2}}\nيرجى المراجعة من لوحة التحكم."
+//
+// Optional initiative card template (feature OFF unless HRWHATS_TEMPLATE_INITIATIVE
+// is set, e.g. HRWHATS_TEMPLATE_INITIATIVE=alshuail_initiative). Create it in
+// HRwhats/Meta exactly as:
+//   name: alshuail_initiative   category: MARKETING   language: ar
+//   header: IMAGE (sample: any 1200x628 PNG; at send time the header link is the
+//           signed card https://api.alshailfund.com/i/card/<initiativeId>.<sig>.png)
+//   body:
+//     "السلام عليكم،\nمبادرة جديدة من صندوق عائلة شعيل:\n*{{1}}*\n{{2}}\nللمساهمة حمّل تطبيق الصندوق، أو اضغط «قائمة»."
+//   buttons (static, defined in the template, no send-time parameters):
+//     URL          "تحميل التطبيق"  https://apps.apple.com/app/id6757306315
+//     QUICK_REPLY  "قائمة"
+// Used only for 'initiative_announcement' jobs whose campaign_id is the id of an
+// existing (non-archived) initiative; reminder broadcasts (deterministic
+// campaign ids) and admin campaigns fall back to the announcement template.
 
 export const WHATSAPP_TEMPLATE_DEFAULTS = Object.freeze({
   update: Object.freeze({ env: 'HRWHATS_TEMPLATE_UPDATE', name: 'alshuail_update', category: 'UTILITY' }),
@@ -58,7 +73,30 @@ export function getTemplateKey(eventType, { campaign = false } = {}) {
   return 'update';
 }
 
+export const INITIATIVE_TEMPLATE_ENV = 'HRWHATS_TEMPLATE_INITIATIVE';
+export const INITIATIVE_CARD_EVENT_TYPE = 'initiative_announcement';
+
+/** Configured initiative card template name, or null when the feature is off. */
+export function initiativeTemplateName() {
+  const value = typeof process.env[INITIATIVE_TEMPLATE_ENV] === 'string' ? process.env[INITIATIVE_TEMPLATE_ENV].trim() : '';
+  return value || null;
+}
+
+/** True when this event type may be sent with the initiative card template. */
+export function initiativeCardApplies(eventType) {
+  return eventType === INITIATIVE_CARD_EVENT_TYPE && initiativeTemplateName() !== null;
+}
+
+// options.headerImage = true only when the caller resolved a card image for an
+// existing initiative; otherwise the usual template applies unchanged.
 export function resolveWhatsAppTemplate(eventType, options = {}) {
+  if (options.headerImage === true && initiativeCardApplies(eventType)) {
+    return {
+      key: 'initiative',
+      name: initiativeTemplateName(),
+      language: envName('HRWHATS_TEMPLATE_LANG', 'ar'),
+    };
+  }
   const key = getTemplateKey(eventType, options);
   const definition = WHATSAPP_TEMPLATE_DEFAULTS[key];
   return {

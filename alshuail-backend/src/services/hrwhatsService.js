@@ -95,7 +95,18 @@ async function post(path, payload, options) {
   }
 }
 
-export async function sendTemplateMessage(phone, { name, language = 'ar', parameters = [] } = {}, options = {}) {
+// Header image links must be plain https URLs (no credentials, no fragments).
+export function isValidHeaderImageUrl(value) {
+  if (typeof value !== 'string' || !value || value.length > 2048) { return false; }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && Boolean(url.hostname);
+  } catch { return false; }
+}
+
+export async function sendTemplateMessage(phone, {
+  name, language = 'ar', parameters = [], headerImageUrl = null,
+} = {}, options = {}) {
   let to;
   try { to = toE164(phone); }
   catch { return failure('Invalid phone number', 'failed'); }
@@ -108,10 +119,19 @@ export async function sendTemplateMessage(phone, { name, language = 'ar', parame
   if (!Array.isArray(parameters) || parameters.some((value) => typeof value !== 'string' || !value)) {
     return failure('Invalid template parameters', 'failed');
   }
-  const template = { name, language: { code: language } };
-  if (parameters.length > 0) {
-    template.components = [{ type: 'body', parameters: parameters.map((text) => ({ type: 'text', text })) }];
+  if (headerImageUrl !== null && headerImageUrl !== undefined && !isValidHeaderImageUrl(headerImageUrl)) {
+    return failure('Invalid template header image', 'failed');
   }
+  const template = { name, language: { code: language } };
+  const components = [];
+  if (headerImageUrl) {
+    // Meta Cloud API format, passed through by HRwhats. The URL is never logged.
+    components.push({ type: 'header', parameters: [{ type: 'image', image: { link: headerImageUrl } }] });
+  }
+  if (parameters.length > 0) {
+    components.push({ type: 'body', parameters: parameters.map((text) => ({ type: 'text', text })) });
+  }
+  if (components.length > 0) { template.components = components; }
   const result = await post('/send/template', { phone: to, template }, options);
   return result;
 }
@@ -127,14 +147,18 @@ export async function sendSessionTextMessage(phone, text, options = {}) {
 }
 
 // Queue path: options.eventType selects the approved template; the queued body
-// ("title\ndetails") becomes the two template variables.
+// ("title\ndetails") becomes the two template variables. options.headerImageUrl
+// (initiative card) switches initiative jobs to the image-header template when
+// HRWHATS_TEMPLATE_INITIATIVE is configured; otherwise it is ignored.
 export async function sendWhatsAppMessage(phone, text, options = {}) {
   if (typeof text !== 'string' || !text.trim()) { return failure('Message text is required', 'failed'); }
-  const template = resolveWhatsAppTemplate(options.eventType, { campaign: Boolean(options.campaignId) });
+  const headerImage = typeof options.headerImageUrl === 'string' && options.headerImageUrl.length > 0;
+  const template = resolveWhatsAppTemplate(options.eventType, { campaign: Boolean(options.campaignId), headerImage });
   const result = await sendTemplateMessage(phone, {
     name: template.name,
     language: template.language,
     parameters: buildTemplateParameters(text),
+    ...(template.key === 'initiative' ? { headerImageUrl: options.headerImageUrl } : {}),
   }, options);
   return result;
 }

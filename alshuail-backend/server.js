@@ -61,6 +61,7 @@ import legalDocumentsRoutes from './src/routes/legalDocuments.routes.js';
 import legalDocumentAdminRoutes from './src/routes/legalDocumentAdmin.routes.js';
 import appleAppSiteAssociationRoutes from './src/routes/appleAppSiteAssociation.js';
 import publicInitiativeShareRoutes from './src/routes/publicInitiativeShare.js';
+import initiativeCardRoutes from './src/routes/initiativeCard.js';
 import fundBalanceRoutes from './src/routes/fundBalance.routes.js';
 import financingRepaymentRoutes from './src/routes/financingRepayment.js';
 import { startFinancingReminderScheduler } from './src/services/financingReminderService.js';
@@ -177,6 +178,9 @@ app.use(appleAppSiteAssociationRoutes);
 
 // Public, read-only initiative landing pages used by short SMS links. Payment
 // and member data remain behind the authenticated native application.
+// Signed initiative card images (WhatsApp template header); same public
+// treatment as the landing pages, mounted first so /i/:slug never sees them.
+app.use('/i/card', initiativeCardRoutes);
 app.use('/i', publicInitiativeShareRoutes);
 
 const configuredCorsOrigins = (config.frontend.corsOrigin || '')
