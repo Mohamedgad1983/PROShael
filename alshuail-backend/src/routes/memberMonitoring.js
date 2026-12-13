@@ -15,24 +15,24 @@ const MONITORING_ROLES = ['super_admin', 'admin', 'financial_manager'];
 const requireMonitoring = requireRole(MONITORING_ROLES);
 const requireSuspend = requireRole(['super_admin', 'admin']);
 
-// Cache middleware for GET requests
-const cacheMiddleware = (duration = 300) => (req, res, next) => {
-  if (req.method === 'GET') {
-    res.set('Cache-Control', `public, max-age=${duration}`);
-  }
+// Responses carry member personal data behind auth: browsers and shared
+// caches (CDN, proxies) must never store them.
+const noStore = (req, res, next) => {
+  res.set('Cache-Control', 'private, no-store, max-age=0');
+  res.set('Pragma', 'no-cache');
   next();
 };
 
 const router = express.Router();
 
 // Get member monitoring dashboard data - simplified authentication
-router.get('/', cacheMiddleware(300), authenticateToken, requireMonitoring, getMemberMonitoring);
+router.get('/', noStore, authenticateToken, requireMonitoring, getMemberMonitoring);
 
 // Export member data with filters - simplified authentication
-router.get('/export', cacheMiddleware(300), authenticateToken, requireMonitoring, exportMembers);
+router.get('/export', noStore, authenticateToken, requireMonitoring, exportMembers);
 
 // Get audit log for compliance tracking - simplified authentication
-router.get('/audit-log', cacheMiddleware(300), authenticateToken, requireMonitoring, getAuditLog);
+router.get('/audit-log', noStore, authenticateToken, requireMonitoring, getAuditLog);
 
 // Suspend a member - simplified authentication
 router.post('/:id/suspend', authenticateToken, requireSuspend, suspendMember);

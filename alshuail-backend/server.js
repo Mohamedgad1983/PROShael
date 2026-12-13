@@ -291,6 +291,32 @@ const authLimiter = rateLimit({
   }
 });
 
+// SMS OTP sends paid messages, so it keeps its own tighter per-IP bucket.
+// 25 per 15 minutes is the cap it effectively had when the shared auth limiter
+// counted each OTP request twice.
+const smsOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Too many verification code requests, please try again later',
+    messageAr: 'طلبات رمز تحقق كثيرة جداً، الرجاء المحاولة لاحقاً'
+  }
+});
+
+// /api/auth/sms-otp is also matched by the /api/auth mount, so the shared
+// limiter must only count a request once per request, otherwise every SMS OTP
+// call consumes two slots of the general auth bucket.
+const authLimiterOnce = (req, res, next) => {
+  if (req.authLimiterApplied) {
+    return next();
+  }
+  req.authLimiterApplied = true;
+  return authLimiter(req, res, next);
+};
+
 // Configure JSON parsing with UTF-8 support for Arabic text
 // Cookie parser for CSRF tokens
 app.use(cookieParser());
@@ -331,8 +357,8 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use('/api/auth', authLimiter, authRoutes);
-app.use('/api/auth/sms-otp', authLimiter, smsOtpRoutes);
+app.use('/api/auth', authLimiterOnce, authRoutes);
+app.use('/api/auth/sms-otp', authLimiterOnce, smsOtpLimiter, smsOtpRoutes);
 
 // CSRF token endpoint (must be before CSRF validation)
 app.use('/api', csrfRoutes);
