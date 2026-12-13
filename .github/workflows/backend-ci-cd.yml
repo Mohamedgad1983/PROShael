@@ -74,6 +74,12 @@ jobs:
         run: npm run lint
 
       - name: Security Audit
+        env:
+          # The scanner loads src/config/env.js, which refuses to start without
+          # these; placeholders only, no real secret is involved.
+          NODE_ENV: test
+          JWT_SECRET: test_jwt_secret_for_ci_cd_pipeline_validation
+          CSRF_SECRET: test_csrf_secret_for_ci_cd_pipeline_validation
         run: |
           # npm audit is advisory-only: transitive advisories with no fixed
           # version available must not stop the real test suites from running.
