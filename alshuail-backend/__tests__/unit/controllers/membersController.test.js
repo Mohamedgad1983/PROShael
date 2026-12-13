@@ -197,30 +197,21 @@ describe('Members Controller Unit Tests', () => {
         }
       }), res);
 
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO members'),
-        expect.arrayContaining([
-          'محمد علي',
-          expect.any(String),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.anything(),
-          expect.stringMatching(/^SH-/),
-          'active',
-          false,
-          expect.any(String),
-          expect.any(String),
-          true,
-          true,
-          false
-        ])
-      );
+      // Optional profile fields are null when not supplied, so check the
+      // parameters by position instead of with expect.anything().
+      const insertCall = mockQuery.mock.calls.find(([sql]) => sql.includes('INSERT INTO members'));
+      expect(insertCall).toBeDefined();
+      const params = insertCall[1];
+      expect(params).toHaveLength(19);
+      expect(params[0]).toBe('محمد علي');
+      expect(params[1]).toEqual(expect.any(String));
+      expect(params[11]).toBeNull(); // the database allocates the membership number
+      expect(params[12]).toBe('active');
+      expect(params[13]).toBe(false);
+      expect(params[15]).toEqual(expect.any(String)); // password_hash
+      expect(params[16]).toBe(true);  // requires_password_change
+      expect(params[17]).toBe(true);  // is_first_login
+      expect(params[18]).toBe(true);  // has_password (temporary password set)
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
         success: true,

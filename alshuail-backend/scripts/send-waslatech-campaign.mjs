@@ -30,7 +30,7 @@ try {
  for(const row of rows){
   if(row.opted_out){counts.optedOut++;continue;}
   let phone;
-  for(const candidate of [row.whatsapp_number,row.phone]){try{phone=normalizeWhatsAppPhone(candidate);break;}catch{}}
+  for(const candidate of [row.whatsapp_number,row.phone]){try{phone=normalizeWhatsAppPhone(candidate);break;}catch{/* not a valid number: try the next one */}}
   if(!phone){counts.invalid++;continue;}
   if(recipients.has(phone)){counts.duplicates++;continue;}
   recipients.set(phone,row.id);
