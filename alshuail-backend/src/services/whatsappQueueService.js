@@ -4,7 +4,7 @@ import { normalizeWhatsAppPhone } from './waslatechService.js';
 import * as waslatech from './waslatechService.js';
 import * as hrwhats from './hrwhatsService.js';
 import { log } from '../utils/logger.js';
-import { WHATSAPP_CAMPAIGN_ROLES } from '../config/whatsappTemplates.js';
+import { WHATSAPP_CAMPAIGN_ROLES, initiativeCardApplies } from '../config/whatsappTemplates.js';
 
 export { WHATSAPP_CAMPAIGN_ROLES };
 
@@ -77,6 +77,23 @@ export async function enqueueWhatsApp({ memberId = null, phone = null, body, eve
   return { success: true, messageId: rows[0].id, status: rows[0].status, provider: 'whatsapp_queue', queued: true };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Signed card URL when the campaign id is an existing, non-archived initiative;
+// null otherwise (reminders use deterministic ids, admin campaigns random ones),
+// so those jobs keep the announcement template.
+async function lookupInitiativeCardUrl(client, campaignId) {
+  if (typeof campaignId !== 'string' || !UUID_RE.test(campaignId)) { return null; }
+  try {
+    const found = (await client.query('SELECT id FROM initiatives WHERE id=$1 AND archived_at IS NULL LIMIT 1', [campaignId])).rows[0];
+    if (!found) { return null; }
+    const { buildInitiativeCardUrl } = await import('./initiativeCardImage.js');
+    return buildInitiativeCardUrl(String(found.id).toLowerCase());
+  } catch {
+    log.warn('[whatsapp-queue] initiative card lookup failed; using announcement template', { code: 'INITIATIVE_CARD_LOOKUP' });
+    return null;
+  }
+}
+
 // One session lock serializes ALL server processes, including deployments.
 // A job left sending after a crash is ambiguous and never automatically resent.
 export async function processWhatsAppBatch(deps = {}) {
@@ -95,6 +112,7 @@ export async function processWhatsAppBatch(deps = {}) {
     const pacingMs = sendPacingMs(deps.pacingMs);
     const wait = deps.sleep || sleep;
     let paceNext = false;
+    const initiativeCards = new Map();
     for (let index = 0; index < settings.batch_size; index++) {
       // Pace before claiming the next job so nothing sits in 'sending' while waiting.
       if (paceNext && pacingMs > 0) { await wait(pacingMs); }
@@ -141,10 +159,19 @@ export async function processWhatsAppBatch(deps = {}) {
       if (!result) {
         attempted++;
         paceNext = true;
+        const sendOptions = {
+          idempotencyKey: job.idempotency_key, eventType: job.event_type, campaignId: job.campaign_id || null,
+        };
+        // HRwhats initiative card: one lookup per campaign per batch.
+        if (job.campaign_id && hrwhats.isSelected() && initiativeCardApplies(job.event_type)) {
+          if (!initiativeCards.has(job.campaign_id)) {
+            initiativeCards.set(job.campaign_id, await lookupInitiativeCardUrl(client, job.campaign_id));
+          }
+          const headerImageUrl = initiativeCards.get(job.campaign_id);
+          if (headerImageUrl) { sendOptions.headerImageUrl = headerImageUrl; }
+        }
         try {
-          result = await send(phone, job.body, {
-            idempotencyKey: job.idempotency_key, eventType: job.event_type, campaignId: job.campaign_id || null,
-          });
+          result = await send(phone, job.body, sendOptions);
         }
         catch { result = { status: 'unknown' }; }
       }
