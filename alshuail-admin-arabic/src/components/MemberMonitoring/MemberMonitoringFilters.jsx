@@ -27,29 +27,31 @@ const MemberMonitoringFilters = memo(({
   }, [onClearFilters]);
 
   return (
-    <div className="filters-section">
-      <div className="filters-header">
-        <h2 className="filters-title">
+    <div className="mon-filters-section">
+      <div className="mon-filters-header">
+        <h2 className="mon-filters-title">
           <FunnelIcon className="w-5 h-5" />
           التصفية والبحث
         </h2>
         <button
-          className="advanced-filters-toggle"
+          className="mon-advanced-filters-toggle"
           onClick={onToggleAdvancedFilters}
+          aria-expanded={showAdvancedFilters}
         >
           {showAdvancedFilters ? 'إخفاء الفلاتر المتقدمة' : 'عرض الفلاتر المتقدمة'}
         </button>
       </div>
 
-      <div className="filters-grid">
+      <div className="mon-filters-grid">
         {/* ✅ حقل بحث واحد شامل - يبحث في كل شيء */}
-        <div className="filter-group unified-search">
-          <label className="filter-label">بحث شامل</label>
-          <div className="search-input-wrapper search-unified">
-            <MagnifyingGlassIcon className="search-icon" />
+        <div className="mon-filter-group mon-unified-search">
+          <label htmlFor="monitoring-search" className="mon-filter-label">البحث عن عضو</label>
+          <div className="mon-search-input-wrapper mon-search-unified">
+            <MagnifyingGlassIcon className="mon-search-icon" />
             <input
+              id="monitoring-search"
               type="text"
-              className="filter-input"
+              className="mon-filter-input"
               placeholder="ابحث برقم العضوية، الاسم، رقم الجوال، أو الشعبة..."
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -63,7 +65,7 @@ const MemberMonitoringFilters = memo(({
               }}
             />
           </div>
-          <p className="search-hint" style={{
+          <p className="mon-search-hint" style={{
             fontSize: '12px',
             color: '#666',
             marginTop: '6px',
@@ -73,10 +75,11 @@ const MemberMonitoringFilters = memo(({
           </p>
         </div>
 
-        <div className="filter-group">
-          <label className="filter-label">تصفية حسب الشعبة</label>
+        <div className="mon-filter-group">
+          <label htmlFor="monitoring-section" className="mon-filter-label">الشعبة</label>
           <select
-            className="filter-select"
+            className="mon-filter-select"
+            id="monitoring-section"
             value={selectedTribalSection}
             onChange={(e) => onTribalSectionChange(e.target.value)}
             style={{
@@ -102,14 +105,14 @@ const MemberMonitoringFilters = memo(({
 
       {/* Advanced Filters */}
       {showAdvancedFilters && (
-        <div className="advanced-filters" style={{
+        <div className="mon-advanced-filters" style={{
           marginTop: '20px',
           padding: '20px',
           backgroundColor: 'rgba(102, 126, 234, 0.05)',
           borderRadius: '12px',
           border: '1px solid rgba(102, 126, 234, 0.2)'
         }}>
-          <h3 className="advanced-filters-title" style={{
+          <h3 className="mon-advanced-filters-title" style={{
             fontSize: '16px',
             fontWeight: 'bold',
             marginBottom: '16px',
@@ -118,10 +121,10 @@ const MemberMonitoringFilters = memo(({
             فلاتر الرصيد المالي
           </h3>
 
-          <div className="balance-filter-type" style={{ marginBottom: '16px' }}>
-            <label className="filter-label">نوع التصفية</label>
+          <div className="mon-balance-filter-type" style={{ marginBottom: '16px' }}>
+            <label className="mon-filter-label">نوع التصفية</label>
             <select
-              className="filter-select"
+              className="mon-filter-select"
               value={balanceFilterType}
               onChange={(e) => onBalanceFilterTypeChange(e.target.value)}
               style={{
@@ -139,13 +142,13 @@ const MemberMonitoringFilters = memo(({
           </div>
 
           {balanceFilterType === 'comparison' && (
-            <div className="comparison-filters" style={{ 
+            <div className="mon-comparison-filters" style={{ 
               display: 'flex', 
               gap: '12px', 
               marginBottom: '16px' 
             }}>
               <select
-                className="filter-select"
+                className="mon-filter-select"
                 value={balanceComparison}
                 onChange={(e) => onBalanceComparisonChange(e.target.value)}
                 style={{
@@ -161,7 +164,7 @@ const MemberMonitoringFilters = memo(({
               </select>
               <input
                 type="number"
-                className="filter-input"
+                className="mon-filter-input"
                 placeholder="المبلغ بالريال"
                 value={balanceComparisonAmount}
                 onChange={(e) => onBalanceComparisonAmountChange(e.target.value)}
@@ -176,7 +179,7 @@ const MemberMonitoringFilters = memo(({
           )}
 
           {balanceFilterType === 'range' && (
-            <div className="range-filters" style={{ 
+            <div className="mon-range-filters" style={{ 
               display: 'flex', 
               gap: '12px', 
               alignItems: 'center',
@@ -184,7 +187,7 @@ const MemberMonitoringFilters = memo(({
             }}>
               <input
                 type="number"
-                className="filter-input"
+                className="mon-filter-input"
                 placeholder="من (مثال: 0)"
                 value={balanceRangeFrom}
                 onChange={(e) => onBalanceRangeFromChange(e.target.value)}
@@ -195,13 +198,13 @@ const MemberMonitoringFilters = memo(({
                   border: '1px solid #ddd',
                 }}
               />
-              <span className="range-separator" style={{ 
+              <span className="mon-range-separator" style={{ 
                 fontWeight: 'bold',
                 fontSize: '18px'
               }}>-</span>
               <input
                 type="number"
-                className="filter-input"
+                className="mon-filter-input"
                 placeholder="إلى (مثال: 3000)"
                 value={balanceRangeTo}
                 onChange={(e) => onBalanceRangeToChange(e.target.value)}
@@ -218,7 +221,7 @@ const MemberMonitoringFilters = memo(({
           {balanceFilterType === 'category' && (
             <div style={{ marginBottom: '16px' }}>
               <select
-                className="filter-select"
+                className="mon-filter-select"
                 value={balanceCategory}
                 onChange={(e) => onBalanceCategoryChange(e.target.value)}
                 style={{
@@ -238,7 +241,7 @@ const MemberMonitoringFilters = memo(({
           )}
 
           <button
-            className="clear-filters-button"
+            className="mon-clear-filters-button"
             onClick={handleClearFilters}
             style={{
               padding: '10px 20px',

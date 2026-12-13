@@ -24,7 +24,7 @@ interface Subscription {
   status: 'active' | 'overdue';
   current_balance: number;
   months_paid_ahead: number;
-  next_payment_due: string;
+  next_payment_due?: string | null;
   last_payment_date?: string;
   last_payment_amount?: number;
 }
@@ -81,7 +81,14 @@ const SubscriptionDashboard: React.FC = () => {
         axiosConfig
       );
 
-      setSubscriptions(data.subscriptions);
+      setSubscriptions((data.subscriptions || []).map((subscription: Subscription) => {
+        const balance = Math.min(3000, Math.max(0, Number(subscription.current_balance) || 0));
+        return {
+          ...subscription,
+          current_balance: balance,
+          months_paid_ahead: Math.min(60, Math.floor(balance / 50))
+        };
+      }));
       setTotalPages(Math.ceil(data.total / 20));
     } catch (error) {
       logger.error('فشل في تحميل الاشتراكات:', { error });
@@ -250,7 +257,7 @@ const SubscriptionDashboard: React.FC = () => {
                   </td>
                   <td>{sub.current_balance} ريال</td>
                   <td>{sub.months_paid_ahead} شهر</td>
-                  <td>{formatDate(sub.next_payment_due)}</td>
+                  <td>{sub.next_payment_due ? formatDate(sub.next_payment_due) : 'مكتمل'}</td>
                   <td>
                     <div className="action-buttons">
                       <button
@@ -259,6 +266,7 @@ const SubscriptionDashboard: React.FC = () => {
                           setShowPaymentModal(true);
                         }}
                         className="action-btn payment-btn"
+                        disabled={sub.current_balance >= 3000}
                       >
                         تسجيل دفعة
                       </button>
@@ -343,8 +351,9 @@ const PaymentModal: React.FC<{
   onSubmit: (data: any) => void;
   onClose: () => void;
 }> = ({ member, onSubmit, onClose }) => {
+  const remainingMonths = Math.max(0, 60 - member.months_paid_ahead);
   const [amount, setAmount] = useState(50);
-  const [months, setMonths] = useState(1);
+  const [months, setMonths] = useState(Math.min(1, remainingMonths));
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [receiptNumber, setReceiptNumber] = useState('');
   const [notes, setNotes] = useState('');
@@ -355,6 +364,7 @@ const PaymentModal: React.FC<{
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (months < 1 || months > remainingMonths) return;
     onSubmit({ amount, months, payment_method: paymentMethod, receipt_number: receiptNumber, notes });
   };
 
@@ -372,17 +382,15 @@ const PaymentModal: React.FC<{
         <form onSubmit={handleSubmit} className="payment-form">
           <div className="form-group">
             <label>عدد الأشهر</label>
-            <select
+            <input
+              type="number"
+              min={1}
+              max={remainingMonths}
               value={months}
-              onChange={(e) => setMonths(Number(e.target.value))}
+              onChange={(e) => setMonths(Math.min(remainingMonths, Math.max(1, Number(e.target.value))))}
               required
-            >
-              <option value={1}>1 شهر (50 ريال)</option>
-              <option value={2}>2 شهر (100 ريال)</option>
-              <option value={3}>3 أشهر (150 ريال)</option>
-              <option value={6}>6 أشهر (300 ريال)</option>
-              <option value={12}>12 شهر (600 ريال)</option>
-            </select>
+            />
+            <small>المتاح حتى {remainingMonths} شهر ({remainingMonths * 50} ريال)</small>
           </div>
 
           <div className="form-group">
@@ -398,8 +406,7 @@ const PaymentModal: React.FC<{
               required
             >
               <option value="cash">نقدي</option>
-              <option value="bank_transfer">تحويل بنكي</option>
-              <option value="online">دفع أونلاين</option>
+              <option value="check">شيك موثق</option>
             </select>
           </div>
 

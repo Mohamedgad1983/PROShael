@@ -12,6 +12,9 @@ import { dirname } from 'path';
 import { testConnection } from './src/config/database.js';
 import membersRoutes from './src/routes/members.js';
 import socialSecurityRoutes from './src/routes/socialSecurity.js';
+import tayseerRouter from './src/routes/tayseer.js';
+import tayseerStaffRouter from './src/routes/tayseerStaff.js';
+import { startTayseerReminderScheduler } from './src/services/tayseerReminders.js';
 import { memberRouter as loansMemberRouter, adminRouter as loansAdminRouter, broujRouter as loansBroujRouter } from './src/routes/loans.js';
 import { memberRouter as marriageMemberRouter, adminRouter as marriageAdminRouter } from './src/routes/marriageSupport.js';
 import paymentsRoutes from './src/routes/payments.js';
@@ -53,21 +56,29 @@ import expenseCategoriesRoutes from './src/routes/expenseCategories.js';
 import balanceAdjustmentsRoutes from './src/routes/balanceAdjustments.js';
 import bankTransfersRoutes from './src/routes/bankTransfers.js';
 import passwordAuthRoutes from './src/routes/passwordAuth.routes.js';
+import smsOtpRoutes from './src/routes/smsOtp.routes.js';
+import legalDocumentsRoutes from './src/routes/legalDocuments.routes.js';
+import legalDocumentAdminRoutes from './src/routes/legalDocumentAdmin.routes.js';
+import appleAppSiteAssociationRoutes from './src/routes/appleAppSiteAssociation.js';
+import publicInitiativeShareRoutes from './src/routes/publicInitiativeShare.js';
 import fundBalanceRoutes from './src/routes/fundBalance.routes.js';
+import financingRepaymentRoutes from './src/routes/financingRepayment.js';
+import { startFinancingReminderScheduler } from './src/services/financingReminderService.js';
+import { startGatewayReconciliationScheduler } from './src/services/gatewayReconciliationService.js';
+import { startWhatsAppQueueScheduler } from './src/services/whatsappQueueService.js';
+import whatsappAdminRoutes from './src/routes/whatsappAdmin.routes.js';
+import { startNotificationOutboxScheduler } from './src/services/notificationOutboxService.js';
 import { log } from './src/utils/logger.js';
 import { config } from './src/config/env.js';
 import { errorHandler } from './src/utils/errorCodes.js';
 import cookieParser from 'cookie-parser';
 import csrfRoutes from './src/routes/csrf.js';
 import { validateCSRFToken } from './src/middleware/csrf.js';
+import { adaptiveApiLimiter } from './src/middleware/apiRateLimiters.js';
+import { protectMemberDocumentStatic } from './src/middleware/protectedUploads.js';
 
-// ─── Global safety net: keep the API alive on unhandled async errors ───
-// Node 20 terminates the process on an unhandled promise rejection by default,
-// which turned a single un-caught DB/async error into a full crash-loop
-// (pm2 recorded ~71k exit-1 restarts over 8 months). Log with full detail so
-// the underlying bug stays visible and fixable, but do NOT exit — a logged
-// error beats taking the whole API down. Synchronous startup failures (e.g. a
-// missing module) are unaffected and still fail fast before this runs.
+// Global safety net used by the current production process. Keep it when
+// changing API middleware so a rejected async task cannot start a PM2 loop.
 process.on('unhandledRejection', (reason, promise) => {
   log.error('Unhandled promise rejection (process kept alive)', {
     reason: reason instanceof Error ? { message: reason.message, stack: reason.stack } : reason,
@@ -149,13 +160,24 @@ if (!fs.existsSync(newsUploadsDir)) {
 // otherwise receipt URLs built by the controllers will point at files
 // that don't exist here.
 const uploadStaticDir = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
-app.use('/uploads', express.static(uploadStaticDir));
-app.use('/api/uploads', express.static(uploadStaticDir));
+// Member documents contain identity, marriage and financial evidence. They are
+// served only through the expiring signed-document endpoint; keep public static
+// compatibility for non-sensitive assets such as news images.
+app.use('/uploads', protectMemberDocumentStatic, express.static(uploadStaticDir));
+app.use('/api/uploads', protectMemberDocumentStatic, express.static(uploadStaticDir));
 log.info(`Static uploads served from: ${uploadStaticDir}`);
 
 app.use(helmet({
   crossOriginResourcePolicy: false,
 }));
+
+// Universal Links trust document. Keep this outside /api and unauthenticated;
+// iOS fetches it directly from the associated HTTPS domain.
+app.use(appleAppSiteAssociationRoutes);
+
+// Public, read-only initiative landing pages used by short SMS links. Payment
+// and member data remain behind the authenticated native application.
+app.use('/i', publicInitiativeShareRoutes);
 
 const configuredCorsOrigins = (config.frontend.corsOrigin || '')
   .split(',')
@@ -253,20 +275,13 @@ app.use((req, res, next) => {
   next();
 });
 
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 2000, // High limit for admin dashboard with monitoring auto-refresh
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, error: 'Too many requests, please try again later' }
-});
-app.use('/api', limiter);
+app.use('/api', adaptiveApiLimiter);
 
-// Strict per-IP limiter for authentication surfaces (login, OTP, password).
-// Far tighter than the global limiter to blunt brute-force and OTP-send abuse.
+// Authentication remains intentionally strict and independent from the normal
+// read/write API buckets.
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 50, // per IP across auth/otp/password endpoints
+  windowMs: 15 * 60 * 1000,
+  max: 50,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -275,6 +290,32 @@ const authLimiter = rateLimit({
     messageAr: 'محاولات دخول كثيرة جداً، الرجاء المحاولة لاحقاً'
   }
 });
+
+// SMS OTP sends paid messages, so it keeps its own tighter per-IP bucket.
+// 25 per 15 minutes is the cap it effectively had when the shared auth limiter
+// counted each OTP request twice.
+const smsOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Too many verification code requests, please try again later',
+    messageAr: 'طلبات رمز تحقق كثيرة جداً، الرجاء المحاولة لاحقاً'
+  }
+});
+
+// /api/auth/sms-otp is also matched by the /api/auth mount, so the shared
+// limiter must only count a request once per request, otherwise every SMS OTP
+// call consumes two slots of the general auth bucket.
+const authLimiterOnce = (req, res, next) => {
+  if (req.authLimiterApplied) {
+    return next();
+  }
+  req.authLimiterApplied = true;
+  return authLimiter(req, res, next);
+};
 
 // Configure JSON parsing with UTF-8 support for Arabic text
 // Cookie parser for CSRF tokens
@@ -316,13 +357,20 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/auth', authLimiterOnce, authRoutes);
+app.use('/api/auth/sms-otp', authLimiterOnce, smsOtpLimiter, smsOtpRoutes);
 
 // CSRF token endpoint (must be before CSRF validation)
 app.use('/api', csrfRoutes);
 
 // Apply CSRF validation to protected routes
 app.use('/api', (req, res, next) => {
+  // Express strips the `/api` mount from req.path inside this middleware.
+  // Use originalUrl so every exemption below is matched against the public
+  // route clients actually call, and discard only the query component.
+  const csrfPath = String(req.originalUrl || `${req.baseUrl || ''}${req.path || ''}`)
+    .split('?')[0];
+
   // Skip CSRF for specific endpoints
   const skipCSRF = [
     '/api/auth/login',
@@ -332,13 +380,25 @@ app.use('/api', (req, res, next) => {
     '/api/auth/password/verify-otp',
     '/api/auth/password/reset-password',
     '/api/auth/password/face-id-login',
-    '/api/payments/gateway/',
     '/api/health',
     '/api/csrf-token',
     '/api/csrf-token/validate'
   ];
 
-  if (skipCSRF.some(path => req.path.startsWith(path)) || req.method === 'GET') {
+  const hasBearerAuthorization = /^Bearer\s+\S+$/i.test(String(req.headers.authorization || ''));
+  const isMoyasarWebhook = req.method === 'POST'
+    && csrfPath === '/api/payments/gateway/moyasar/webhook';
+
+  if (
+    skipCSRF.some(path => csrfPath.startsWith(path))
+    // Browser CSRF cannot attach the app's explicit Authorization header.
+    // Bearer-authenticated admin/native requests are therefore protected by
+    // JWT verification and CORS, while cookie-authenticated mutations still
+    // require the double-submit token below.
+    || hasBearerAuthorization
+    || isMoyasarWebhook
+    || req.method === 'GET'
+  ) {
     return next();
   }
 
@@ -360,6 +420,8 @@ app.use('/api/members', membersRoutes);
 //   /api/admin/loans   fund staff (super_admin / admin / financial_manager)
 //   /api/brouj/loans   brouj_partner (filtered to forwarded requests only)
 app.use('/api/loans', loansMemberRouter);
+app.use('/api/tayseer', tayseerRouter);
+app.use('/api/admin/tayseer', tayseerStaffRouter);
 app.use('/api/admin/loans', loansAdminRouter);
 app.use('/api/brouj/loans', loansBroujRouter);
 
@@ -368,6 +430,11 @@ app.use('/api/brouj/loans', loansBroujRouter);
 //   /api/admin/marriage-support   committee chair + chairman workflow
 app.use('/api/marriage-support', marriageMemberRouter);
 app.use('/api/admin/marriage-support', marriageAdminRouter);
+// Versioned, member-bound legal documents and OTP acceptance receipts.
+app.use('/api/legal-documents', legalDocumentsRoutes);
+app.use('/api/admin/legal-documents', legalDocumentAdminRoutes);
+// Shared repayment plans for family financing and marriage support.
+app.use('/api/financing', financingRepaymentRoutes);
 // Add member monitoring routes under /api/member-monitoring to avoid conflict
 app.use('/api/member-monitoring', memberMonitoringRoutes);
 app.use('/api/payments', paymentsRoutes);
@@ -378,6 +445,7 @@ app.use('/api/initiatives', initiativesRoutes);
 app.use('/api/initiatives-enhanced', initiativesEnhancedRoutes);
 app.use('/api/news', newsRoutes);
 app.use('/api/diyas', diyasRoutes);
+app.use('/api/admin/whatsapp', whatsappAdminRoutes);
 app.use('/api/notifications', notificationsRoutes);
 if (!config.isProduction) {
   app.use('/api/test', testRoutes);
@@ -548,6 +616,11 @@ const startServer = async () => {
   log.info(`   Frontend URL: ${config.frontend.url}`);
 
   app.listen(PORT, '0.0.0.0', () => {
+    startFinancingReminderScheduler();
+    startTayseerReminderScheduler();
+    startGatewayReconciliationScheduler();
+    startNotificationOutboxScheduler();
+    startWhatsAppQueueScheduler();
     log.info('\n🚀 Server Started Successfully!');
     log.info('═══════════════════════════════════════');
     log.info(`📡 API Server: http://localhost:${PORT}`);
@@ -574,14 +647,21 @@ const startServer = async () => {
   });
 };
 
-// Only start server if not in test environment
-// Tests import app directly without starting the server
-if (process.env.NODE_ENV !== 'test') {
-  startServer();
+// Start when this file is the process entry point or when PM2 loads it through
+// ProcessContainerFork. Jest imports `app` without either marker, while CI can
+// still execute `node server.js` under an explicit test environment and
+// exercise the real HTTP startup path.
+const isDirectExecution = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+const isPm2Execution = Boolean(process.env.pm_id || process.env.NODE_APP_INSTANCE);
+if (isDirectExecution || isPm2Execution) {
+  startServer().catch((error) => {
+    log.error('[Startup] Server failed to start', { error: error.message });
+    process.exitCode = 1;
+  });
 }
 
 
 
 
-// Export app for testing
-export { app };
+// Export app and startup function for testing and process adapters.
+export { app, startServer };

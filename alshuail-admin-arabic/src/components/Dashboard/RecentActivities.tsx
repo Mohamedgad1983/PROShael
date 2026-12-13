@@ -13,7 +13,7 @@ interface RecentActivitiesProps {
 }
 
 const RecentActivities: React.FC<RecentActivitiesProps> = ({ activities }) => (
-  <div style={styles.activitiesCard}>
+  <div className="admin-activity-card" style={styles.activitiesCard}>
     <h3 style={{ fontSize: '18px', marginBottom: '1rem' }}>النشاطات الأخيرة</h3>
     {activities.map((activity, index) => (
       <div key={`${activity.user}-${index}`} style={styles.activityItem}>

@@ -3,6 +3,7 @@ import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
+import { sanitizeText } from '../utils/memberValidation.js';
 import Joi from 'joi';
 
 const router = express.Router();
@@ -272,7 +273,7 @@ router.post('/assign', authenticateToken, requireRole(['super_admin']), async (r
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
       [user_id, role_id, start_date_gregorian, end_date_gregorian, start_date_hijri, end_date_hijri,
-       notes, is_active, req.user.id, new Date().toISOString()]
+       sanitizeText(notes), is_active, req.user.id, new Date().toISOString()]
     );
     const assignment = assignmentResult.rows[0];
 
@@ -326,8 +327,11 @@ router.put('/assignments/:assignmentId', authenticateToken, requireRole(['super_
     }
 
     // Update the assignment
-    const updateFields = Object.keys(value).map((key, idx) => `${key} = $${idx + 3}`).join(', ');
-    const updateValues = Object.values(value);
+    const sanitizedValue = value.notes === undefined
+      ? value
+      : { ...value, notes: sanitizeText(value.notes) };
+    const updateFields = Object.keys(sanitizedValue).map((key, idx) => `${key} = $${idx + 3}`).join(', ');
+    const updateValues = Object.values(sanitizedValue);
 
     const updateResult = await query(
       `UPDATE user_role_assignments

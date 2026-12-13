@@ -21,12 +21,17 @@
 
 import { query, getClient } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { createMemberNotification } from '../services/notificationService.js';
+import {
+  SUBSCRIPTION_POLICY,
+  clampSubscriptionBalance,
+  subscriptionMonthsFromBalance,
+  subscriptionStatusFromBalance
+} from '../constants/subscriptionPolicy.js';
 
 // Business constants
-const MONTHLY_SUBSCRIPTION = 50;
-const MAX_BALANCE = 3600; // 72 months max (6 years × 600 SAR)
-const CURRENT_YEAR = new Date().getFullYear();
-const MIN_ADJUSTMENT_YEAR = CURRENT_YEAR - 5; // Allow adjustments for past 5 years
+const MIN_ADJUSTMENT_YEAR = SUBSCRIPTION_POLICY.START_YEAR;
+const MAX_ADJUSTMENT_YEAR = SUBSCRIPTION_POLICY.END_YEAR;
 
 /**
  * Adjust member balance with audit trail
@@ -80,11 +85,11 @@ export const adjustBalance = async (req, res) => {
 
     // Validate target year if provided
     if (target_year) {
-      if (target_year < MIN_ADJUSTMENT_YEAR || target_year > CURRENT_YEAR) {
+      if (target_year < MIN_ADJUSTMENT_YEAR || target_year > MAX_ADJUSTMENT_YEAR) {
         return res.status(400).json({
           success: false,
-          error: `السنة يجب أن تكون بين ${MIN_ADJUSTMENT_YEAR} و ${CURRENT_YEAR}`,
-          message_en: `Year must be between ${MIN_ADJUSTMENT_YEAR} and ${CURRENT_YEAR}`
+          error: `السنة يجب أن تكون بين ${MIN_ADJUSTMENT_YEAR} و ${MAX_ADJUSTMENT_YEAR}`,
+          message_en: `Year must be between ${MIN_ADJUSTMENT_YEAR} and ${MAX_ADJUSTMENT_YEAR}`
         });
       }
     }
@@ -98,15 +103,15 @@ export const adjustBalance = async (req, res) => {
       });
     }
 
-    // Run all balance mutations in a single transaction so the member balance,
-    // subscription row, and both audit rows commit together or not at all.
-    // FOR UPDATE locks the member row against concurrent adjustments.
+    // The read-modify-write below runs in one transaction with the member row
+    // locked, so concurrent adjustments cannot overwrite each other and the
+    // member, subscription and audit writes commit together or not at all.
     client = await getClient();
     await client.query('BEGIN');
 
-    // Get current member data (locked)
+    // Get current member data (locked for update)
     const memberResult = await client.query(
-      'SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1 FOR UPDATE',
+      'SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025 FROM members WHERE id = $1 FOR UPDATE',
       [member_id]
     );
 
@@ -123,7 +128,7 @@ export const adjustBalance = async (req, res) => {
     const member = memberResult.rows[0];
 
     // Calculate new balance
-    const previousBalance = parseFloat(member.balance) || 0;
+    const previousBalance = clampSubscriptionBalance(member.current_balance);
     let newBalance;
 
     switch (adjustment_type) {
@@ -142,10 +147,7 @@ export const adjustBalance = async (req, res) => {
         newBalance = previousBalance;
     }
 
-    // Cap balance at max
-    if (newBalance > MAX_BALANCE) {
-      newBalance = MAX_BALANCE;
-    }
+    newBalance = clampSubscriptionBalance(newBalance);
 
     // Prepare member update data
     const memberUpdateFields = ['balance = $1', 'current_balance = $2', 'total_balance = $3', 'updated_at = $4'];
@@ -159,11 +161,14 @@ export const adjustBalance = async (req, res) => {
       let updatedYearPayment;
 
       if (adjustment_type === 'credit' || adjustment_type === 'yearly_payment') {
-        updatedYearPayment = currentYearPayment + parseFloat(amount);
+        updatedYearPayment = Math.min(
+          SUBSCRIPTION_POLICY.ANNUAL_FEE,
+          currentYearPayment + parseFloat(amount)
+        );
       } else if (adjustment_type === 'debit') {
         updatedYearPayment = Math.max(0, currentYearPayment - parseFloat(amount));
       } else if (adjustment_type === 'correction') {
-        updatedYearPayment = parseFloat(amount);
+        updatedYearPayment = Math.min(SUBSCRIPTION_POLICY.ANNUAL_FEE, parseFloat(amount));
       }
 
       if (updatedYearPayment !== undefined) {
@@ -183,15 +188,14 @@ export const adjustBalance = async (req, res) => {
 
     // Update subscription if exists
     const subscriptionResult = await client.query(
-      'SELECT id, current_balance FROM subscriptions WHERE member_id = $1',
+      'SELECT id, current_balance FROM subscriptions WHERE member_id = $1 FOR UPDATE',
       [member_id]
     );
 
     if (subscriptionResult.rows && subscriptionResult.rows.length > 0) {
       const subscription = subscriptionResult.rows[0];
-      const monthsPaidAhead = Math.floor(newBalance / MONTHLY_SUBSCRIPTION);
-      const nextPaymentDue = new Date();
-      nextPaymentDue.setMonth(nextPaymentDue.getMonth() + monthsPaidAhead);
+      const monthsPaidAhead = subscriptionMonthsFromBalance(newBalance);
+      const status = subscriptionStatusFromBalance(newBalance);
 
       await client.query(
         `UPDATE subscriptions
@@ -204,8 +208,8 @@ export const adjustBalance = async (req, res) => {
         [
           newBalance,
           monthsPaidAhead,
-          nextPaymentDue.toISOString(),
-          newBalance >= 0 ? 'active' : 'overdue',
+          status === 'active' ? null : new Date().toISOString(),
+          status,
           new Date().toISOString(),
           subscription.id
         ]
@@ -267,6 +271,33 @@ export const adjustBalance = async (req, res) => {
       previousBalance,
       newBalance,
       adjusted_by: req.user.email
+    });
+
+    // Tell the member their balance changed (inbox row → WhatsApp queue).
+    // Fire-and-forget: the adjustment is already saved and must not fail here.
+    const formatSar = (value) => `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س`;
+    const adjustmentLabels = {
+      credit: `إضافة ${formatSar(amount)} إلى رصيدك`,
+      yearly_payment: `تسجيل دفعة سنوية بمبلغ ${formatSar(amount)}`,
+      debit: `خصم ${formatSar(amount)} من رصيدك`,
+      correction: 'تصحيح رصيدك',
+      initial_balance: `تسجيل رصيد افتتاحي بمبلغ ${formatSar(amount)}`
+    };
+    createMemberNotification(member_id, {
+      title: 'تم تعديل رصيدك',
+      body: `${adjustmentLabels[adjustment_type] || 'تعديل رصيدك'}. الرصيد الحالي: ${formatSar(newBalance)}.`,
+      type: 'balance_adjustment',
+      priority: 'high',
+      relatedId: adjustment?.id || null,
+      relatedType: 'balance_adjustment',
+      data: {
+        balance_adjustment_id: adjustment?.id || null,
+        adjustment_type,
+        previous_balance: previousBalance,
+        new_balance: newBalance
+      }
+    }).catch((notifyError) => {
+      log.warn('Balance adjustment notification failed (non-blocking)', { member_id, error: notifyError.message });
     });
 
     res.json({
@@ -466,11 +497,11 @@ export const bulkRestoreBalances = async (req, res) => {
     let queryParams;
 
     if (member_ids && member_ids.length > 0) {
-      membersQuery = `SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+      membersQuery = `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
                       FROM members WHERE id = ANY($1)`;
       queryParams = [member_ids];
     } else {
-      membersQuery = `SELECT id, full_name, membership_number, balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+      membersQuery = `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
                       FROM members`;
       queryParams = [];
     }
@@ -484,8 +515,32 @@ export const bulkRestoreBalances = async (req, res) => {
       skipped: []
     };
 
-    for (const member of members) {
+    for (const listedMember of members) {
+      // Each member is restored in its own transaction: the row is re-read
+      // under a lock, and the member, subscription and audit writes commit
+      // together. A failure rolls back only that member.
+      let member = listedMember;
+      let memberClient;
       try {
+        memberClient = await getClient();
+        await memberClient.query('BEGIN');
+
+        const lockedResult = await memberClient.query(
+          `SELECT id, full_name, membership_number, current_balance, payment_2021, payment_2022, payment_2023, payment_2024, payment_2025
+           FROM members WHERE id = $1 FOR UPDATE`,
+          [listedMember.id]
+        );
+        if (!lockedResult.rows || lockedResult.rows.length === 0) {
+          await memberClient.query('ROLLBACK');
+          results.skipped.push({
+            member_id: listedMember.id,
+            name: listedMember.full_name,
+            reason: 'Member no longer exists'
+          });
+          continue;
+        }
+        member = lockedResult.rows[0];
+
         // Calculate total balance from yearly payments
         let calculatedBalance = 0;
 
@@ -503,15 +558,13 @@ export const bulkRestoreBalances = async (req, res) => {
             (parseFloat(member.payment_2025) || 0);
         }
 
-        // Cap at max balance
-        if (calculatedBalance > MAX_BALANCE) {
-          calculatedBalance = MAX_BALANCE;
-        }
+        calculatedBalance = clampSubscriptionBalance(calculatedBalance);
 
-        const previousBalance = parseFloat(member.balance) || 0;
+        const previousBalance = clampSubscriptionBalance(member.current_balance);
 
         // Skip if balance already matches
         if (Math.abs(calculatedBalance - previousBalance) < 0.01) {
+          await memberClient.query('ROLLBACK');
           results.skipped.push({
             member_id: member.id,
             name: member.full_name,
@@ -520,73 +573,63 @@ export const bulkRestoreBalances = async (req, res) => {
           continue;
         }
 
-        // Persist this member's three writes atomically so a mid-way failure
-        // never leaves the member balance updated without its audit row.
-        const memberClient = await getClient();
-        try {
-          await memberClient.query('BEGIN');
+        // Update member balance
+        await memberClient.query(
+          `UPDATE members
+           SET balance = $1, current_balance = $1, total_balance = $1,
+               total_paid = $1, is_compliant = ($1 >= $2),
+               balance_status = CASE WHEN $1 >= $2 THEN 'sufficient' ELSE 'insufficient' END,
+               updated_at = $3
+           WHERE id = $4`,
+          [calculatedBalance, SUBSCRIPTION_POLICY.MAX_BALANCE, new Date().toISOString(), member.id]
+        );
 
-          // Update member balance
-          await memberClient.query(
-            `UPDATE members
-             SET balance = $1, updated_at = $2
-             WHERE id = $3`,
-            [calculatedBalance, new Date().toISOString(), member.id]
-          );
+        // Update subscription
+        const monthsPaidAhead = subscriptionMonthsFromBalance(calculatedBalance);
+        const status = subscriptionStatusFromBalance(calculatedBalance);
 
-          // Update subscription
-          const monthsPaidAhead = Math.floor(calculatedBalance / MONTHLY_SUBSCRIPTION);
-          const nextPaymentDue = new Date();
-          nextPaymentDue.setMonth(nextPaymentDue.getMonth() + monthsPaidAhead);
+        await memberClient.query(
+          `UPDATE subscriptions
+           SET current_balance = $1,
+               months_paid_ahead = $2,
+               next_payment_due = $3,
+               status = $4,
+               updated_at = $5
+           WHERE member_id = $6`,
+          [
+            calculatedBalance,
+            monthsPaidAhead,
+            status === 'active' ? null : new Date().toISOString(),
+            status,
+            new Date().toISOString(),
+            member.id
+          ]
+        );
 
-          await memberClient.query(
-            `UPDATE subscriptions
-             SET current_balance = $1,
-                 months_paid_ahead = $2,
-                 next_payment_due = $3,
-                 status = $4,
-                 updated_at = $5
-             WHERE member_id = $6`,
-            [
-              calculatedBalance,
-              monthsPaidAhead,
-              nextPaymentDue.toISOString(),
-              calculatedBalance >= 0 ? 'active' : 'overdue',
-              new Date().toISOString(),
-              member.id
-            ]
-          );
+        // Create audit record
+        await memberClient.query(
+          `INSERT INTO balance_adjustments (
+            member_id, adjustment_type, amount, previous_balance, new_balance,
+            target_year, reason, notes, adjusted_by, adjusted_by_email,
+            adjusted_by_role, ip_address
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            member.id,
+            'bulk_restore',
+            calculatedBalance,
+            previousBalance,
+            calculatedBalance,
+            restore_year || null,
+            reason,
+            `Bulk restore from yearly payment fields${restore_year ? ` (year ${restore_year})` : ' (all years)'}`,
+            req.user.id,
+            req.user.email,
+            req.user.role,
+            req.ip
+          ]
+        );
 
-          // Create audit record
-          await memberClient.query(
-            `INSERT INTO balance_adjustments (
-              member_id, adjustment_type, amount, previous_balance, new_balance,
-              target_year, reason, notes, adjusted_by, adjusted_by_email,
-              adjusted_by_role, ip_address
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-            [
-              member.id,
-              'bulk_restore',
-              calculatedBalance,
-              previousBalance,
-              calculatedBalance,
-              restore_year || null,
-              reason,
-              `Bulk restore from yearly payment fields${restore_year ? ` (year ${restore_year})` : ' (all years)'}`,
-              req.user.id,
-              req.user.email,
-              req.user.role,
-              req.ip
-            ]
-          );
-
-          await memberClient.query('COMMIT');
-        } catch (txErr) {
-          await memberClient.query('ROLLBACK').catch(() => {});
-          throw txErr;
-        } finally {
-          memberClient.release();
-        }
+        await memberClient.query('COMMIT');
 
         results.success.push({
           member_id: member.id,
@@ -596,11 +639,18 @@ export const bulkRestoreBalances = async (req, res) => {
         });
 
       } catch (memberError) {
+        if (memberClient) {
+          await memberClient.query('ROLLBACK').catch(() => {});
+        }
         results.failed.push({
           member_id: member.id,
           name: member.full_name,
           error: memberError.message
         });
+      } finally {
+        if (memberClient) {
+          memberClient.release();
+        }
       }
     }
 
@@ -608,7 +658,10 @@ export const bulkRestoreBalances = async (req, res) => {
       success_count: results.success.length,
       failed_count: results.failed.length,
       skipped_count: results.skipped.length,
-      adjusted_by: req.user.email
+      adjusted_by: req.user.email,
+      // Bulk restore is a data-repair operation: members are intentionally
+      // not notified (no inbox/WhatsApp fan-out) for recalculated balances.
+      member_notifications: 'skipped'
     });
 
     res.json({

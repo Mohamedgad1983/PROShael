@@ -109,8 +109,6 @@ npm run build:fast   # Production build (no sourcemaps)
 npm run build:emergency  # Emergency build (unminified, no tree-shaking)
 npm run build:staging    # Staging build
 npm run build:production # Production optimized build
-npm run pwa:build    # PWA-specific build
-npm run pwa:validate # Validate PWA configuration
 npm run type-check   # TypeScript type checking
 npm run lint         # ESLint check
 npm run docker:build # Build Docker image
@@ -135,17 +133,43 @@ flutter build ios    # Build iOS (requires macOS)
 
 ### Deployment Commands
 ```bash
-# Admin to Cloudflare Pages
+# Admin to Cloudflare Pages (--branch=main is the production deployment)
 cd alshuail-admin-arabic && npm run build:fast
-npx wrangler pages deploy build --project-name=alshuail-admin
+npx wrangler pages deploy build --project-name=alshuail-admin --branch=main
+# If the default browser OAuth fails, use: npx wrangler login --browser=false
 
-# Mobile PWA to VPS
+# Mobile PWA (legacy; members use the native apps)
 cd alshuail-mobile && npm run build
 scp -r dist/* root@213.199.62.185:/var/www/mobile/
-
-# Backend to VPS
-ssh root@213.199.62.185 "cd /var/www/PROShael/alshuail-backend && git pull && pm2 restart alshuail-backend"
 ```
+
+**Backend deploys are release directories, never `git pull`.** Production does
+not run a git checkout, and `origin/main` is an older divergent line: never
+deploy from `main` or copy files from it.
+- Releases live in `/opt/alshuail/releases/release-<date>-<name>/`;
+  `/opt/alshuail/current` is a symlink to the live one.
+- Build each new release from the same lineage as the live release (the
+  production branch / worktree), after checksumming the live files against the
+  intended source. Do not build from a branch HEAD wholesale if it contains
+  unreleased work.
+- The backend runs under the `alshuail` user's pm2 (`PM2_HOME=/var/lib/alshuail/.pm2`,
+  systemd unit `pm2-alshuail`), one pm2 app per release on a slot port
+  (5001/5002/5003). Start the new release on a free slot, run
+  `alshuail-backend/scripts/run-release-migrations.mjs`, wait for `/api/health`
+  (`alshuail-backend/scripts/wait-for-health.mjs`), then switch Nginx and the `current` symlink.
+  Then `pm2 stop` (not delete) the previous release: every online process runs a
+  WhatsApp queue worker, so only the live release may stay online.
+- `sudo -u alshuail` drops env vars: start a release with
+  `sudo -u alshuail HOME=/var/lib/alshuail PM2_HOME=/var/lib/alshuail/.pm2 env PORT=<slot> NODE_ENV=production pm2 start ... --node-args="--env-file=/etc/alshuail/backend.env"`,
+  otherwise it silently starts on the default port.
+- Back up into `/opt/alshuail/backups/<name>/` with a `manifest.txt` describing
+  rollback before switching.
+- Runtime env is in `/etc/alshuail/backend.env` (not in the release directory).
+- Re-verify this layout on the server before each deploy; the `pm2 ... alshuail-backend`
+  and `/var/www/PROShael` commands elsewhere in this file are from the old layout.
+- Pushing to `main` triggers `cloudflare-pages-deploy.yml`, which publishes the
+  admin build from `main` to Pages. Do not push older `main` code expecting it
+  to be harmless.
 
 ## Backend Architecture
 
@@ -390,14 +414,10 @@ src/
 │   │   ├── InitiativeReport.tsx
 │   │   ├── NewsManagement.tsx
 │   │   └── SubscriptionDashboard.tsx
-│   ├── mobile/              # Mobile pages (12 files)
-│   │   ├── Login, Dashboard, Profile, Payment
-│   │   ├── PaymentHistory, Notifications
-│   │   ├── MemberSubscriptionView, ChangePassword
-│   │   └── ReceiptUpload
 │   ├── member/              # Member pages (4 files)
 │   │   ├── News, NewsDetail, Initiatives, Notifications
-│   └── PrivacyPolicy.tsx
+│   ├── PrivacyPolicy.tsx
+│   └── TermsOfUse.tsx
 ├── contexts/                # State management (3 files)
 │   ├── AuthContext.js
 │   ├── RoleContext.tsx
@@ -437,15 +457,6 @@ src/
 | /admin/dashboard | Main admin dashboard | All authenticated |
 | /admin/* | All admin routes (via StyledDashboard) | admin+ |
 | /admin/initiatives/:id/report | Initiative detail reports | admin+ |
-| /mobile/login | Member mobile login | Public |
-| /mobile/dashboard | Member mobile dashboard | member+ |
-| /mobile/profile | Member profile | member+ |
-| /mobile/payment | Payment interface | member+ |
-| /mobile/payment-history | Payment history | member+ |
-| /mobile/notifications | Mobile notifications | member+ |
-| /mobile/subscription | Subscription details | member+ |
-| /mobile/news, /mobile/news/:id | News listing & detail | member+ |
-| /mobile/initiatives | Initiative listing | member+ |
 | /register/:token | Public member registration | Public |
 | /apple-register | Apple-style registration | Public |
 | /premium-register | Premium registration | Public |
@@ -457,7 +468,8 @@ src/
 - **PDF/Export**: jspdf, jspdf-autotable, html2canvas, xlsx, xlsx-populate
 - **Date**: hijri-converter, moment-hijri
 - **Build**: CRACO (custom webpack config with code splitting)
-- **PWA**: Workbox, Service Workers
+- **Hosting**: Cloudflare Pages with `public/_headers` (strict CSP, no-store) — the web dashboard is admin-only; members use the native apps, so there is no PWA or service worker
+- **Dev tools**: `tools/` (emergency build, optimized webpack config, local servers)
 
 ## Mobile PWA Architecture
 
@@ -714,9 +726,8 @@ Migrations cover: password auth system, member balance system, suspension/super 
 ### GitHub Actions Workflows (.github/workflows/)
 | Workflow | Purpose |
 |----------|---------|
-| backend-ci-cd.yml | Quality gates → Build/Docker → Integration tests (no auto-deploy) |
+| backend-ci-cd.yml | Quality gates → Build/Docker → Integration tests (no auto-deploy; production backend deploys are manual release directories) |
 | cloudflare-pages-deploy.yml | Admin dashboard → Build → Deploy to Cloudflare Pages |
-| deploy-backend-vps.yml | Manual (workflow_dispatch) backend deploy to the VPS: ff-only pull + pm2 restart + health check |
 | frontend-ci-cd.yml | Frontend build and deploy pipeline |
 | tests.yml | General testing workflow |
 
@@ -728,7 +739,7 @@ Migrations cover: password auth system, member balance system, suspension/super 
 | Ultramsg | WhatsApp OTP delivery | ULTRAMSG_INSTANCE_ID, ULTRAMSG_TOKEN |
 | Firebase | Push notifications (FCM) | Firebase service account JSON |
 | Cloudflare | Admin dashboard hosting + CDN | Wrangler CLI |
-| VPS (PM2 + Nginx) | Backend hosting (self-hosted) | 213.199.62.185; deploy-backend-vps.yml |
+| VPS (pm2 + Nginx) | Backend hosting (self-hosted, release directories under /opt/alshuail) | 213.199.62.185; see Deployment Commands |
 
 ## Environment Variables
 

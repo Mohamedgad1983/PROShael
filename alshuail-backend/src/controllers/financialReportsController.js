@@ -52,6 +52,13 @@ export const getFinancialSummary = async (req, res) => {
     const userRole = req.user.role;
     const userId = req.user.id;
 
+    if (!['monthly', 'quarterly', 'yearly'].includes(period)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid report period'
+      });
+    }
+
     // Strict financial access control
     if (!hasFinancialAccess(userRole)) {
       await logFinancialAccess(

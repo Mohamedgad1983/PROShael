@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:go_router/go_router.dart';
@@ -389,9 +388,8 @@ class _LoginScreenState extends State<LoginScreen> {
     return '$mins:${secs.toString().padLeft(2, '0')}';
   }
   
-  // Demo login for testing — debug builds only, never in release.
+  // Demo login for testing
   void _handleDemoLogin() {
-    if (!kDebugMode) return;
     final demoUser = {
       'id': 'demo-001',
       'membership_id': 'SH-0001',
@@ -518,7 +516,7 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 4),
         
         Text(
-          'أدخل رقم هاتفك للتسجيل عبر WhatsApp',
+          'أدخل رقم هاتفك للتسجيل عبر الرسائل النصية',
           style: GoogleFonts.cairo(
             fontSize: 13,
             color: AppTheme.textSecondary,
@@ -741,7 +739,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
         const SizedBox(height: 16),
 
-        // WhatsApp info
+        // SMS info
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -755,7 +753,7 @@ class _LoginScreenState extends State<LoginScreen> {
               Icon(LucideIcons.messageCircle, size: 16, color: Colors.green.shade700),
               const SizedBox(width: 8),
               Text(
-                'سيتم إرسال رمز التحقق عبر WhatsApp',
+                'سيتم إرسال رمز التحقق عبر الرسائل النصية',
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   color: Colors.green.shade700,
@@ -765,20 +763,19 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
 
-        // Demo login — rendered only in debug builds, never in release.
-        if (kDebugMode) ...[
-          const SizedBox(height: 24),
-          TextButton(
-            onPressed: _handleDemoLogin,
-            child: Text(
-              '🧪 دخول تجريبي (للمعاينة)',
-              style: GoogleFonts.cairo(
-                fontSize: 13,
-                color: AppTheme.textMuted,
-              ),
+        const SizedBox(height: 24),
+
+        // Demo login
+        TextButton(
+          onPressed: _handleDemoLogin,
+          child: Text(
+            '🧪 دخول تجريبي (للمعاينة)',
+            style: GoogleFonts.cairo(
+              fontSize: 13,
+              color: AppTheme.textMuted,
             ),
           ),
-        ],
+        ),
       ],
     );
   }

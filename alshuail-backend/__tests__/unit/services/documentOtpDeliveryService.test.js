@@ -1,0 +1,18 @@
+import { jest, test, expect } from '@jest/globals';
+import { deliverDocumentOtp } from '../../../src/services/documentOtpDeliveryService.js';
+const input={phoneE164:'+96550000000',code:'123456',purpose:'document_acceptance',expiresInSeconds:300};
+function setup(overrides={}) { return {now:()=>0,channel:'whatsapp',isWaslatech:()=>true,
+ getState:jest.fn().mockResolvedValue({ready:true,queued:0}),
+ sendWhatsApp:jest.fn().mockResolvedValue({success:true,status:'queued',messageId:'wa-1'}),
+ readReceipt:jest.fn().mockResolvedValue({status:'sent'}),sleep:jest.fn().mockResolvedValue(),
+ smsReady:()=>({ready:true}),sendSms:jest.fn().mockResolvedValue({success:true,status:'pending',messageId:'sms-1'}),...overrides}; }
+test('confirmed WhatsApp does not send SMS',async()=>{const d=setup();expect(await deliverDocumentOtp(input,d)).toMatchObject({success:true,channel:'whatsapp',deliveryStatus:'sent'});expect(d.sendSms).not.toHaveBeenCalled();});
+test.each(['failed','unknown','pending'])('WhatsApp %s falls back once with same secret',async status=>{const d=setup({readReceipt:jest.fn().mockResolvedValue({status})});expect(await deliverDocumentOtp(input,d)).toMatchObject({success:true,channel:'sms',deliveryStatus:'pending'});expect(d.sendSms).toHaveBeenCalledTimes(1);expect(d.sendSms.mock.calls[0][0]).toMatchObject(input);expect(d.sendWhatsApp).toHaveBeenCalledTimes(1);});
+test.each([{ready:false},{ready:true,queued:9}])('unavailable WhatsApp bypassed: %j',async state=>{const d=setup({getState:async()=>state});await deliverDocumentOtp(input,d);expect(d.sendWhatsApp).not.toHaveBeenCalled();expect(d.sendSms).toHaveBeenCalledTimes(1);});
+test('ambiguous timeout never retries WhatsApp',async()=>{const d=setup({sendWhatsApp:jest.fn().mockRejectedValue(Error('timeout'))});expect(await deliverDocumentOtp(input,d)).toMatchObject({channel:'sms',fallbackReason:'whatsapp_unconfirmed'});expect(d.sendWhatsApp).toHaveBeenCalledTimes(1);expect(d.sendSms.mock.calls[0][0].code).toBe(input.code);});
+test.each(['failed','rejected','undelivered'])('SMS %s cannot return success',async status=>{const d=setup({channel:'sms',sendSms:async()=>({success:true,status})});expect(await deliverDocumentOtp(input,d)).toMatchObject({success:false,status:'failed'});});
+test('both channels fail without exposing errors',async()=>{const d=setup({readReceipt:async()=>({status:'failed'}),sendSms:jest.fn().mockRejectedValue(Error('secret'))});const r=await deliverDocumentOtp(input,d);expect(r.success).toBe(false);expect(JSON.stringify(r)).not.toContain('secret');expect(d.sendSms).toHaveBeenCalledTimes(1);});
+test('SMS gate respected',async()=>{const d=setup({readReceipt:async()=>({status:'failed'}),smsReady:()=>({ready:false})});expect((await deliverDocumentOtp(input,d)).success).toBe(false);expect(d.sendSms).not.toHaveBeenCalled();});
+test('SMS sent differs from pending',async()=>{const d=setup({channel:'sms',sendSms:async()=>({success:true,status:'sent'})});expect(await deliverDocumentOtp(input,d)).toMatchObject({deliveryStatus:'sent',channel:'sms'});expect(d.sendWhatsApp).not.toHaveBeenCalled();});
+test('nearly expired OTP never forwarded',async()=>{let time=0;const d=setup({now:()=>time,readReceipt:async()=>{time=280000;return {status:'unknown'};}});expect((await deliverDocumentOtp(input,d)).success).toBe(false);expect(d.sendSms).not.toHaveBeenCalled();});
+test('lifetime decreases across transport',async()=>{let time=0;const d=setup({now:()=>time,readReceipt:async()=>{time=5000;return {status:'unknown'};}});expect((await deliverDocumentOtp(input,d)).expiresInSeconds).toBe(295);expect(d.sendSms.mock.calls[0][0].expiresInSeconds).toBe(295);});

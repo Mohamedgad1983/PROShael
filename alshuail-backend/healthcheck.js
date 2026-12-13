@@ -22,7 +22,7 @@ async function performHttpHealthCheck() {
         const options = {
             hostname: HEALTH_CHECK_HOST,
             port: HEALTH_CHECK_PORT,
-            path: '/health',
+            path: '/api/health',
             method: 'GET',
             timeout: HEALTH_CHECK_TIMEOUT
         };

@@ -12,15 +12,18 @@ config({ path: '.env' });
 // Override test environment
 process.env.NODE_ENV = 'test';
 
-// Keep real Supabase credentials from .env (don't override them)
-// Just ensure JWT_SECRET is set
+// Integration suites use explicit test-only authentication secrets.
 if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = 'test-jwt-secret-key-for-integration-tests-only';
+}
+if (!process.env.CSRF_SECRET) {
+  process.env.CSRF_SECRET = 'test-csrf-secret-key-for-integration-tests-only';
 }
 
 // Test config
 process.env.PORT = '5555';
 process.env.ALLOW_TEST_MEMBER_LOGINS = 'true';
+process.env.TEST_MEMBER_PASSWORD = 'test-member-password-for-integration-only';
 
 // Reduce console noise but keep important messages
 const originalConsole = { ...console };

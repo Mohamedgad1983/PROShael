@@ -11,11 +11,11 @@ describe('RBAC Authorization Security Tests', () => {
   let viewerToken;
 
   beforeAll(() => {
-    const jwtSecret = config.jwt.secret || 'test-secret';
+    const jwtSecret = config.jwt.secret;
 
     // Generate tokens for different roles
     memberToken = jwt.sign(
-      { id: 'member-123', role: 'member', email: 'member@example.com' },
+      { id: '00000000-0000-4000-8000-000000000101', role: 'member', email: 'member@test.local' },
       jwtSecret,
       { expiresIn: '1h' }
     );
@@ -27,7 +27,7 @@ describe('RBAC Authorization Security Tests', () => {
     );
 
     superAdminToken = jwt.sign(
-      { id: 'super-123', role: 'super_admin', email: 'super@example.com' },
+      { id: '00000000-0000-4000-8000-000000000201', role: 'super_admin', email: 'admin@test.local' },
       jwtSecret,
       { expiresIn: '1h' }
     );

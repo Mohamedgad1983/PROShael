@@ -80,7 +80,7 @@ const SimpleHijriDatePicker = ({ value, onChange, required = false, label = "ا�
   };
 
   // Generate year options (current year ± 10)
-  const currentHijriYear = new Date().getFullYear() - 579; // Approximate current Hijri year
+  const currentHijriYear = toHijri(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()).hy; // Approximate current Hijri year
   const yearOptions = [];
   for (let i = currentHijriYear - 10; i <= currentHijriYear + 10; i++) {
     yearOptions.push(i);
@@ -102,7 +102,7 @@ const SimpleHijriDatePicker = ({ value, onChange, required = false, label = "ا�
   };
 
   return (
-    <div>
+    <div className="admin-date-field">
       <label style={{
         display: 'block',
         marginBottom: '8px',
@@ -113,7 +113,7 @@ const SimpleHijriDatePicker = ({ value, onChange, required = false, label = "ا�
         {label} (التقويم الهجري) {required && <span style={{ color: '#FF0000' }}>*</span>}
       </label>
 
-      <div style={{
+      <div className="admin-hijri-fields" style={{
         display: 'grid',
         gridTemplateColumns: '80px 140px 100px',
         gap: '8px',
@@ -222,7 +222,7 @@ const SimpleHijriDatePicker = ({ value, onChange, required = false, label = "ا�
           fontWeight: '700'
         }}>
           <CalendarDaysIcon style={{ width: '18px', height: '18px', color: '#000080' }} />
-          <span>التاريخ الميلادي: {new Date(gregorianDate).toLocaleDateString('ar-SA', {
+          <span>التاريخ الميلادي: {new Date(gregorianDate).toLocaleDateString('ar-SA-u-ca-gregory', {
             year: 'numeric',
             month: 'long',
             day: 'numeric'

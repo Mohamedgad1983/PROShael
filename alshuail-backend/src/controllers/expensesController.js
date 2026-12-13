@@ -68,6 +68,10 @@ const EXPENSE_EDITABLE_FIELDS = Object.freeze({
   notes: 'notes'
 });
 
+// pending_info is the state where an approver asked for corrections, so the
+// creator must still be able to edit it.
+const EXPENSE_EDITABLE_STATUSES = Object.freeze(['pending', 'pending_info']);
+
 const parseBoolean = (value) => value === true || value === 'true' || value === '1';
 
 const normalizeText = (value) => typeof value === 'string' ? value.trim() : value;
@@ -484,11 +488,14 @@ export const approveExpense = async (req, res) => {
        SET status = $1, approved_by = $2, approved_at = $3, approval_notes = $4,
            rejected_by = $5, rejected_at = $6, rejection_reason = $7,
            updated_by = $8, updated_at = $9
-       WHERE id = $10 RETURNING *`,
+       WHERE id = $10 AND ($11::boolean OR status IS DISTINCT FROM 'approved') RETURNING *`,
       [newStatus, userId, new Date().toISOString(), actionNotes, rejectedBy, rejectedAt,
-        rejectionReason, userId, new Date().toISOString(), expenseId]
+        rejectionReason, userId, new Date().toISOString(), expenseId, Boolean(force_approve)]
     );
     const expense = updateRows[0];
+    if (!expense) {
+      return res.status(409).json({ success: false, error: 'Expense already approved', code: 'ALREADY_APPROVED' });
+    }
 
     // Async audit
     createFinancialAuditTrail({
@@ -528,7 +535,8 @@ export const updateExpense = async (req, res) => {
     const validation = await validateFinancialOperation(userId, 'expense_update', expenseId);
     if (!validation.valid) {
       logFinancialAccess(userId, 'DENIED', 'expense_update', userRole, { expense_id: expenseId, reason: validation.reason }, req.ip).catch(() => {});
-      return res.status(403).json({ success: false, error: validation.reason, code: validation.code });
+      const statusCode = validation.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
+      return res.status(statusCode).json({ success: false, error: validation.reason, code: validation.code });
     }
 
     const { rows: fetchRows } = await query(
@@ -540,7 +548,7 @@ export const updateExpense = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Expense not found', code: 'EXPENSE_NOT_FOUND' });
     }
 
-    if (currentExpense.status !== 'pending') {
+    if (!EXPENSE_EDITABLE_STATUSES.includes(currentExpense.status)) {
       return res.status(409).json({
         success: false,
         error: 'Only pending expenses can be edited',
@@ -582,6 +590,34 @@ export const updateExpense = async (req, res) => {
       return res.status(400).json({ success: false, ...inputValidation });
     }
 
+    // An edit must not bypass the fund-balance gate that createExpense applies.
+    if (inputValidation.amount !== Number(currentExpense.amount)) {
+      const balance = await getCurrentBalance();
+      const currentBalance = balance ? parseFloat(balance.current_balance) : NaN;
+      if (!Number.isFinite(currentBalance)) {
+        return res.status(500).json({
+          success: false,
+          error: 'فشل في التحقق من رصيد الصندوق',
+          error_en: 'Failed to validate fund balance',
+          code: 'BALANCE_VALIDATION_ERROR'
+        });
+      }
+      if (inputValidation.amount > currentBalance) {
+        return res.status(400).json({
+          success: false,
+          error: 'رصيد الصندوق غير كافي',
+          error_en: 'Insufficient fund balance',
+          code: 'INSUFFICIENT_BALANCE',
+          balance_info: {
+            current_balance: currentBalance,
+            expense_amount: inputValidation.amount,
+            shortfall: inputValidation.amount - currentBalance,
+            currency: 'SAR'
+          }
+        });
+      }
+    }
+
     updateData.amount = inputValidation.amount;
     updateData.updated_at = new Date().toISOString();
     updateData.updated_by = userId;
@@ -604,12 +640,24 @@ export const updateExpense = async (req, res) => {
       params.push(value);
     }
     params.push(expenseId);
+    params.push(EXPENSE_EDITABLE_STATUSES);
 
+    // The status guard is repeated in the UPDATE so an approval that lands
+    // between the read above and this write cannot be silently overwritten.
     const { rows: updateRows } = await query(
-      `UPDATE expenses SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+      `UPDATE expenses SET ${setClauses.join(', ')}
+       WHERE id = $${paramIndex} AND status = ANY($${paramIndex + 1}::text[]) RETURNING *`,
       params
     );
     const expense = updateRows[0];
+    if (!expense) {
+      return res.status(409).json({
+        success: false,
+        error: 'Only pending expenses can be edited',
+        message_ar: 'يمكن تعديل المصروفات التي ما زالت في الانتظار فقط',
+        code: 'EXPENSE_NOT_EDITABLE'
+      });
+    }
 
     createFinancialAuditTrail({
       userId, operation: 'expense_update', resourceType: 'expense', resourceId: expenseId,
@@ -645,7 +693,8 @@ export const getExpenseById = async (req, res) => {
     const validation = await validateFinancialOperation(userId, 'expense_view', expenseId);
     if (!validation.valid) {
       logFinancialAccess(userId, 'DENIED', 'expense_view_single', userRole, { expense_id: expenseId }, req.ip).catch(() => {});
-      return res.status(403).json({ success: false, error: validation.reason, code: validation.code });
+      const statusCode = validation.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
+      return res.status(statusCode).json({ success: false, error: validation.reason, code: validation.code });
     }
 
     const { rows: expenseRows } = await query(
@@ -877,14 +926,20 @@ const calculateAverageApprovalTime = (expenses) => {
   return Math.round(totalDays / approvedExpenses.length);
 };
 
-const sendExpenseApprovalNotification = (expense) => {
-  log.info('Sending approval notification for expense', { expense_id: expense.id });
-  return Promise.resolve();
+// Expense notifications are not delivered yet (staff-only records, no member
+// recipient). These must stay async and never throw: callers chain `.catch()`
+// after the DB write, and a sync return value used to crash the request with
+// a TypeError after the expense was already saved.
+const sendExpenseApprovalNotification = async (expense) => {
+  try {
+    log.info('Expense approval notification skipped (not implemented)', { expense_id: expense?.id || null });
+  } catch (_error) { /* logging must never break the request */ }
 };
 
-const sendExpenseStatusNotification = (expense, action) => {
-  log.info('Sending expense status notification', { action, expense_id: expense.id });
-  return Promise.resolve();
+const sendExpenseStatusNotification = async (expense, action) => {
+  try {
+    log.info('Expense status notification skipped (not implemented)', { action, expense_id: expense?.id || null });
+  } catch (_error) { /* logging must never break the request */ }
 };
 
 export default {

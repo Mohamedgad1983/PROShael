@@ -26,6 +26,7 @@ RUN apt-get update && \
 
 # Copy package files
 COPY package*.json ./
+# The npm "prepare" hook runs during npm ci; it skips husky for --omit=dev.
 COPY scripts/prepare-husky.cjs ./scripts/
 
 # Install all dependencies (including devDependencies for build)

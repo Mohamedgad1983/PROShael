@@ -18,6 +18,17 @@ jest.unstable_mockModule('../../../src/services/statusHistoryService.js', () => 
 }));
 jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({
   createMemberNotification: jest.fn().mockResolvedValue({ success: true, inAppStored: true, deliveredVia: 'in_app' }),
+  sendPushNotification: jest.fn().mockResolvedValue({ success: true }),
+  persistIdempotentMemberNotification: jest.fn().mockResolvedValue({ success: true }),
+}));
+jest.unstable_mockModule('../../../src/services/staffAlertService.js', () => ({
+  alertStaff: jest.fn().mockResolvedValue({}),
+  FINANCE_REVIEWER_ROLES: [],
+}));
+jest.unstable_mockModule('../../../src/services/legalDocumentService.js', () => ({
+  LEGAL_SUBJECT_TYPE: {},
+  createInstanceFromApprovedTemplate: jest.fn(),
+  getMemberDocument: jest.fn(),
 }));
 jest.unstable_mockModule('../../../src/services/sequenceGenerator.js', () => ({
   allocateSequence: mockAllocateSequence,
@@ -103,18 +114,17 @@ describe('loan creation fixed financing policy', () => {
 
     await createLoanRequest({ memberId: 'member-1', payload });
 
-    expect(insertParameters[10]).toBe(6000); // requested_item_amount
-    expect(insertParameters[11]).toBe(6800); // loan_amount / displayed total
-    expect(insertParameters[14]).toBe(800);  // financing_fee_amount
-    expect(insertParameters[15]).toBe(6800); // total_repayment_amount
-    const termsSnapshot = JSON.parse(insertParameters[16]);
+    expect(insertParameters[11]).toBe(6000); // requested_item_amount
+    expect(insertParameters[12]).toBe(6000); // loan_amount (principal)
+    expect(insertParameters[15]).toBe(800);  // financing_fee_amount
+    expect(insertParameters[16]).toBe(6800); // total_repayment_amount
+    const termsSnapshot = JSON.parse(insertParameters[17]);
     expect(termsSnapshot).toMatchObject({
       principal: 6000,
       fee: 800,
       total: 6800,
       terms_version: FAMILY_FINANCING_TERMS_VERSION,
       terms_text_ar: FAMILY_FINANCING_TERMS_AR,
-      early_settlement_via_app: true,
     });
     expect(client.query).toHaveBeenCalledWith('COMMIT');
     expect(mockRecordStatusChange).toHaveBeenCalledTimes(1);

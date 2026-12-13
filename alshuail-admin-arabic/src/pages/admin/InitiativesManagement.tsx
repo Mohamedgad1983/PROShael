@@ -9,6 +9,7 @@ import useActiveMemberCount from '../../hooks/useActiveMemberCount';
 import { API_BASE_URL } from '../../utils/apiConfig';
 import { buildInitiativePayload, InitiativeFormValues } from '../../utils/initiativeForm';
 import { logger } from '../../utils/logger';
+import { WHATSAPP_BROADCAST_HINT,WHATSAPP_BROADCAST_LABEL,canSendWhatsAppBroadcast,formatInboxSkippedReason,formatWhatsAppBroadcastSummary,readWhatsAppBroadcastResult } from '../../utils/whatsappBroadcast';
 
 interface Initiative {
     id: string;
@@ -47,6 +48,7 @@ const InitiativesManagement = () => {
     const [showPushModal, setShowPushModal] = useState(false);
     const [previewInitiative, setPreviewInitiative] = useState<Initiative | null>(null);
     const [pushingInitiativeId, setPushingInitiativeId] = useState<string | null>(null);
+    const [sendWhatsApp, setSendWhatsApp] = useState(false);
     const [showToast, setShowToast] = useState(false);
 
     // Hijri Date Range Filter
@@ -158,19 +160,25 @@ const InitiativesManagement = () => {
             const token = localStorage.getItem('token');
             setPushingInitiativeId(initiativeId);
 
+            const whatsappRequested = sendWhatsApp && canSendWhatsAppBroadcast();
             const response = await axios.post(
                 `${API_URL}/initiatives-enhanced/${initiativeId}/push-notification`,
-                {},
+                whatsappRequested ? { send_whatsapp: true } : {},
                 { headers: { Authorization: `Bearer ${token}` } }
             );
 
             const recipientCount = response.data?.recipient_count || 0;
             const successMessage = response.data?.message || `تم إرسال الإشعار إلى ${recipientCount} عضو بنجاح!`;
+            const whatsappSummary = formatWhatsAppBroadcastSummary(
+                readWhatsAppBroadcastResult(response.data, whatsappRequested)
+            );
+            const inboxNote = formatInboxSkippedReason(response.data);
 
             setTimeout(() => {
                 setPushingInitiativeId(null);
                 setShowPushModal(false);
-                alert(`✅ ${successMessage}\n\n📊 عدد المستلمين: ${recipientCount}`);
+                setSendWhatsApp(false);
+                alert(`✅ ${successMessage}\n\n📊 عدد المستلمين: ${recipientCount}${whatsappSummary ? `\n💬 ${whatsappSummary}` : ''}${inboxNote ? `\n⚠️ ${inboxNote}` : ''}`);
             }, 1000);
 
         } catch (error: any) {
@@ -265,7 +273,7 @@ const InitiativesManagement = () => {
     );
 
     return (
-        <div className="container mx-auto px-4 py-8" dir="rtl">
+        <div className="admin-module" dir="rtl">
             <div className="flex justify-between items-center mb-8">
                 <h1 className="text-3xl font-bold text-gray-800">إدارة المبادرات</h1>
                 <button
@@ -395,13 +403,13 @@ const InitiativesManagement = () => {
                 <div className="bg-white p-4 rounded-lg shadow">
                     <div className="text-gray-600 text-sm">المبلغ المستهدف الإجمالي</div>
                     <div className="text-2xl font-bold">
-                        {filteredInitiatives.reduce((sum, i) => sum + (i.target_amount || 0), 0).toLocaleString('en-US')} ر.س
+                        {filteredInitiatives.reduce((sum, i) => sum + (Number(i.target_amount) || 0), 0).toLocaleString('en-US')} ر.س
                     </div>
                 </div>
                 <div className="bg-white p-4 rounded-lg shadow">
                     <div className="text-gray-600 text-sm">المبلغ المحصل</div>
                     <div className="text-2xl font-bold text-blue-600">
-                        {filteredInitiatives.reduce((sum, i) => sum + (i.current_amount || 0), 0).toLocaleString('en-US')} ر.س
+                        {filteredInitiatives.reduce((sum, i) => sum + (Number(i.current_amount) || 0), 0).toLocaleString('en-US')} ر.س
                     </div>
                 </div>
             </div>
@@ -664,7 +672,7 @@ const InitiativesManagement = () => {
                                 />
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="admin-editor-grid grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">
                                         المبلغ المستهدف <span className="font-normal text-gray-500">(اختياري)</span>
@@ -864,15 +872,32 @@ const InitiativesManagement = () => {
                             )}
                         </div>
 
-                        <p className="text-gray-600 text-sm mb-6">
+                        <p className="text-gray-600 text-sm mb-4">
                             سيتم إرسال إشعار فوري لجميع الأعضاء النشطين عن هذه المبادرة.
                         </p>
+
+                        {canSendWhatsAppBroadcast() && (
+                            <label className="flex items-start gap-3 bg-green-50 border border-green-200 rounded-lg p-3 mb-6 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    className="mt-1 h-4 w-4"
+                                    checked={sendWhatsApp}
+                                    onChange={(e) => setSendWhatsApp(e.target.checked)}
+                                    disabled={pushingInitiativeId !== null}
+                                />
+                                <span>
+                                    <span className="block font-bold text-green-900">{WHATSAPP_BROADCAST_LABEL}</span>
+                                    <span className="block text-xs text-green-800 mt-1">{WHATSAPP_BROADCAST_HINT}</span>
+                                </span>
+                            </label>
+                        )}
 
                         <div className="flex gap-3">
                             <button
                                 onClick={() => {
                                     setShowPushModal(false);
                                     setPreviewInitiative(null);
+                                    setSendWhatsApp(false);
                                 }}
                                 disabled={pushingInitiativeId !== null}
                                 className="flex-1 bg-gray-100 hover:bg-gray-200 py-3 rounded-lg transition-colors duration-200"

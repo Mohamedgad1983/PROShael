@@ -729,6 +729,13 @@ async function rpc(functionName, params = {}) {
     }
 
     const result = await pool.query(sql, paramValues);
+    // Supabase returns scalar RPC values directly, while table-returning
+    // functions return an array of rows. Preserve that contract for callers
+    // that were migrated from the removed Supabase client.
+    if (result.fields.length === 1 && result.rows.length === 1) {
+      return { data: result.rows[0][result.fields[0].name], error: null };
+    }
+
     return { data: result.rows, error: null };
   } catch (error) {
     log.error('[PG RPC Error]', { function: functionName, error: error.message });

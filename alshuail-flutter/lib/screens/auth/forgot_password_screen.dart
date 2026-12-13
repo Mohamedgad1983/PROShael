@@ -428,7 +428,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           const SizedBox(height: 12),
 
           Text(
-            'سنرسل رمز تحقق إلى WhatsApp',
+            'سنرسل رمز تحقق برسالة نصية',
             style: GoogleFonts.cairo(
               fontSize: 14,
               color: Colors.white.withOpacity(0.8),

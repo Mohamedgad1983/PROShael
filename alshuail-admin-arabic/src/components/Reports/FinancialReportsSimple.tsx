@@ -34,7 +34,7 @@ const getHijriDate = () => {
     month: hijriMonth,
     day: gregorianDay,
     formatted: `${gregorianDay} ${hijriMonth} ${hijriYear}هـ`,
-    gregorian: today.toLocaleDateString('ar-SA')
+    gregorian: today.toLocaleDateString('ar-SA-u-ca-gregory', { year: 'numeric', month: '2-digit', day: '2-digit' })
   };
 };
 
@@ -132,8 +132,8 @@ const FinancialReportsSimple: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '20px', backgroundColor: '#f5f5f5', minHeight: '500px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+    <div className="admin-report-workspace">
+      <div className="admin-module-heading admin-report-heading">
         <div style={{ textAlign: 'left', color: '#666', fontSize: '14px' }}>
           <div>التاريخ الميلادي: {currentHijriDate.gregorian}</div>
         </div>
@@ -146,8 +146,9 @@ const FinancialReportsSimple: React.FC = () => {
       </div>
 
       {/* Tab Navigation */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', justifyContent: 'flex-end' }}>
+      <div className="admin-tabs" aria-label="أقسام التقارير">
         <button
+          aria-pressed={activeTab === 'dashboard'}
           onClick={() => setActiveTab('dashboard')}
           style={{
             padding: '10px 20px',
@@ -161,6 +162,7 @@ const FinancialReportsSimple: React.FC = () => {
           لوحة القيادة
         </button>
         <button
+          aria-pressed={activeTab === 'expenses'}
           onClick={() => setActiveTab('expenses')}
           style={{
             padding: '10px 20px',
@@ -174,6 +176,7 @@ const FinancialReportsSimple: React.FC = () => {
           إدارة المصروفات
         </button>
         <button
+          aria-pressed={activeTab === 'forensic'}
           onClick={() => setActiveTab('forensic')}
           style={{
             padding: '10px 20px',
@@ -187,6 +190,7 @@ const FinancialReportsSimple: React.FC = () => {
           التحليل الجنائي
         </button>
         <button
+          aria-pressed={activeTab === 'reports'}
           onClick={() => setActiveTab('reports')}
           style={{
             padding: '10px 20px',
@@ -202,7 +206,7 @@ const FinancialReportsSimple: React.FC = () => {
       </div>
 
       {/* Tab Content */}
-      <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '8px', minHeight: '300px' }}>
+      <div className="admin-surface">
         {activeTab === 'dashboard' && (
           <div>
             <h2 style={{ fontSize: '20px', marginBottom: '15px', textAlign: 'right' }}>

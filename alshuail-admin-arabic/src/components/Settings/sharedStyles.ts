@@ -5,13 +5,13 @@
 
 export const COLORS = {
   // Primary gradient
-  primaryGradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-  primaryColor: '#667eea',
-  primaryDark: '#764ba2',
-  primaryLight: 'rgba(102, 126, 234, 0.1)',
+  primaryGradient: 'linear-gradient(135deg, #17624e 0%, #214c40 100%)',
+  primaryColor: '#17624e',
+  primaryDark: '#214c40',
+  primaryLight: 'rgba(23, 98, 78, 0.1)',
 
   // Primary alias
-  primary: '#667eea',
+  primary: '#17624e',
 
   // Status colors
   success: '#10B981',

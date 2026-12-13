@@ -391,7 +391,7 @@ const UserManagement: React.FC = () => {
       </div>
 
       {/* Statistics Cards */}
-      <div style={{
+      <div className="admin-user-metrics" style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
         gap: SPACING.lg,

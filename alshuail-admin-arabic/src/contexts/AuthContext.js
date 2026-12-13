@@ -89,22 +89,6 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (!response.ok) {
-        // Try to refresh the token before giving up
-        const refreshResponse = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${storedToken}`
-          }
-        });
-
-        if (refreshResponse.ok) {
-          const refreshData = await refreshResponse.json();
-          if (refreshData.success && refreshData.token) {
-            persistSession(refreshData.token, refreshData.user || parsedUser);
-            return;
-          }
-        }
-
         clearSession();
         return;
       }
@@ -112,12 +96,7 @@ export const AuthProvider = ({ children }) => {
       const verification = await response.json();
       const verifiedUser = verification?.user ? { ...parsedUser, ...verification.user } : parsedUser;
 
-      // If server sent a new token (auto-refresh), use it
-      if (verification.newToken) {
-        persistSession(verification.newToken, verifiedUser);
-      } else {
-        persistSession(storedToken, verifiedUser);
-      }
+      persistSession(storedToken, verifiedUser);
     } catch (error) {
       logger.error('Auth status check failed:', { error });
       clearSession();
@@ -199,14 +178,10 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const loginAdmin = async (phone, password, role = 'super_admin') => {
-    // For admin login, we need to use email format - convert phone to email
-    // or check if it's already an email
-    const isEmail = phone.includes('@');
-    const loginData = isEmail
-      ? { email: phone, password }
-      : { phone, password, role };
-
+  const loginAdmin = async (identifier, password) => {
+    const loginData = identifier.includes('@')
+      ? { email: identifier, password }
+      : { phone: identifier, password };
     return authenticate('/api/auth/login', loginData);
   };
 
@@ -214,13 +189,7 @@ export const AuthProvider = ({ children }) => {
     return authenticate('/api/auth/member-login', { phone, password });
   };
 
-  const login = async (phone, password, role = null) => {
-    // If role is provided, it's an admin login, otherwise member login
-    if (role && role !== 'user_member') {
-      return loginAdmin(phone, password, role);
-    }
-    return loginMember(phone, password);
-  };
+  const login = async (identifier, password) => loginAdmin(identifier, password);
 
   const logout = () => {
     clearSession();
@@ -381,7 +350,6 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   );
 };
-
 
 
 

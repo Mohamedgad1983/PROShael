@@ -7,6 +7,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import './styles/admin-portal.css';
 import reportWebVitals from './reportWebVitals';
 import { initPerformanceMonitoring } from './utils/performance';
 
@@ -15,16 +16,18 @@ import { logger } from './utils/logger';
 // Initialize performance monitoring
 initPerformanceMonitoring();
 
-// FORCE UNREGISTER ALL SERVICE WORKERS - FIXES CACHING BUG (RUNS ONCE)
-if ('serviceWorker' in navigator && !sessionStorage.getItem('sw_cleaned')) {
+// The web surface is admin-only. Remove every legacy PWA registration and
+// cache so no stale member application or service worker remains active.
+if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(function(registrations) {
     for(let registration of registrations) {
       registration.unregister();
       logger.debug('🗑️ Service worker unregistered to clear cache');
     }
-    // Mark as cleaned for this session
-    sessionStorage.setItem('sw_cleaned', 'true');
   });
+}
+if ('caches' in window) {
+  caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))));
 }
 
 const root = ReactDOM.createRoot(

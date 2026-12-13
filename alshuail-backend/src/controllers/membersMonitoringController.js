@@ -1,12 +1,13 @@
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { SUBSCRIPTION_POLICY, toFiniteAmount } from '../constants/subscriptionPolicy.js';
 
 // Financial calculation constants for 5-year subscription (2021-2025)
 const SUBSCRIPTION_CONFIG = {
-  ANNUAL_FEE: 600,           // 600 SAR per year
-  TOTAL_EXPECTED: 3000,      // 3000 SAR total over 5 years
-  START_YEAR: 2021,
-  END_YEAR: 2025
+  ANNUAL_FEE: SUBSCRIPTION_POLICY.ANNUAL_FEE,
+  TOTAL_EXPECTED: SUBSCRIPTION_POLICY.MAX_BALANCE,
+  START_YEAR: SUBSCRIPTION_POLICY.START_YEAR,
+  END_YEAR: SUBSCRIPTION_POLICY.END_YEAR
 };
 
 // Calculate expected payment based on current date
@@ -32,11 +33,10 @@ const calculateExpectedPayment = () => {
 // Transform member data to match frontend expected field names with correct financial calculations
 const transformMemberForFrontend = (member) => {
   const expectedByNow = calculateExpectedPayment();
-  // Check all balance fields: current_balance, balance, total_balance, then total_paid
-  const currentPaid = parseFloat(member.current_balance) ||
-                     parseFloat(member.balance) ||
-                     parseFloat(member.total_balance) ||
-                     parseFloat(member.total_paid) || 0;
+  const currentPaid = Math.min(
+    SUBSCRIPTION_POLICY.MAX_BALANCE,
+    toFiniteAmount(member.current_balance)
+  );
 
   // Calculate arrears (what they should have paid minus what they actually paid)
   const arrears = Math.max(0, expectedByNow - currentPaid);
@@ -144,7 +144,7 @@ export const getAllMembersForMonitoring = async (req, res) => {
 
     transformedMembers.forEach(member => {
       statistics.totalArrears += member.arrears || 0;
-      statistics.totalPaid += member.current_balance || 0;
+      statistics.totalPaid += member.current_balance ?? 0;
       statistics.totalExpected += member.expected_by_now || 0;
 
       switch (member.financial_status) {

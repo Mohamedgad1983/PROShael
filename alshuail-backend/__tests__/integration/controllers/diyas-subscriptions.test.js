@@ -77,19 +77,8 @@ describe('Diyas Controller Integration Tests', () => {
       const response = await request(diyasApp)
         .get('/api/diyas');
 
-      // Accept success, forbidden (middleware), or server error
-      expect([200, 403, 500]).toContain(response.status);
-
-      if (response.status === 200) {
-        expect(response.body).toBeDefined();
-
-        // Response could be array or object with diyas array
-        if (Array.isArray(response.body)) {
-          expect(Array.isArray(response.body)).toBe(true);
-        } else if (response.body.diyas) {
-          expect(Array.isArray(response.body.diyas)).toBe(true);
-        }
-      }
+      expect(response.status).toBe(401);
+      expect(response.body.success).toBe(false);
     });
   });
 
@@ -98,12 +87,8 @@ describe('Diyas Controller Integration Tests', () => {
       const response = await request(diyasApp)
         .get('/api/diyas/stats');
 
-      // Accept success, forbidden (middleware), or server error
-      expect([200, 403, 500]).toContain(response.status);
-
-      if (response.status === 200) {
-        expect(response.body).toBeDefined();
-      }
+      expect(response.status).toBe(401);
+      expect(response.body.success).toBe(false);
     });
   });
 

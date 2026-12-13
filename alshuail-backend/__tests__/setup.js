@@ -8,6 +8,7 @@ import { jest } from '@jest/globals';
 // Set test environment variables
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-jwt-secret-key-for-testing-only';
+process.env.CSRF_SECRET = 'test-csrf-secret-key-for-testing-only';
 process.env.SUPABASE_URL = 'https://test.supabase.co';
 process.env.SUPABASE_ANON_KEY = 'test-anon-key';
 process.env.SUPABASE_SERVICE_KEY = 'test-service-key';

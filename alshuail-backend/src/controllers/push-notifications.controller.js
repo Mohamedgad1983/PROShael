@@ -174,19 +174,31 @@ export const registerDeviceToken = async (req, res) => {
 export const unregisterDeviceToken = async (req, res) => {
   try {
     const { token } = req.body;
+    const memberId = req.user?.memberId || req.body.memberId;
 
-    if (!token) {
+    if (!token || !memberId) {
       return res.status(400).json({
         success: false,
-        message: 'Device token is required'
+        message: 'Device token and member identity are required'
       });
     }
 
-    // Deactivate token
-    await query(
-      'UPDATE device_tokens SET is_active = false WHERE token = $1',
-      [token]
+    // Deactivate only a token owned by the authenticated/bound member. A
+    // token value must never be sufficient to mutate another member's device.
+    const { rows } = await query(
+      `UPDATE device_tokens
+          SET is_active = false, updated_at = NOW()
+        WHERE token = $1 AND member_id = $2
+       RETURNING id`,
+      [token, memberId]
     );
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'الجهاز غير مسجل لهذا العضو'
+      });
+    }
 
     // Unsubscribe from topics
     await firebaseAdmin.unsubscribeFromTopic([token], 'all_members');

@@ -31,7 +31,7 @@ const bindAuthenticatedMember = (req, res, next) => {
 router.post('/register', authenticateToken, bindAuthenticatedMember, pushController.registerDeviceToken);
 
 // Unregister device token
-router.post('/unregister', authenticateToken, pushController.unregisterDeviceToken);
+router.post('/unregister', authenticateToken, bindAuthenticatedMember, pushController.unregisterDeviceToken);
 
 // Send notification to specific member (admin only)
 router.post('/send', authenticateToken, authorize(NOTIFICATION_ADMIN_ROLES), pushController.sendPushNotification);

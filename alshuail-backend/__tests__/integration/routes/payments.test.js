@@ -22,7 +22,7 @@ jest.unstable_mockModule('../../../src/middleware/rbacMiddleware.js', () => ({
       }
 
       const token = authHeader.substring(7);
-      const JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-for-testing-only';
+      const JWT_SECRET = process.env.JWT_SECRET;
 
       try {
         const decoded = jwt.verify(token, JWT_SECRET);
@@ -69,11 +69,11 @@ jest.unstable_mockModule('../../../src/config/database.js', () => ({
         eq: jest.fn(() => ({
           single: jest.fn(() => Promise.resolve({
             data: {
-              id: 'test-payment-1',
+              id: '00000000-0000-4000-8000-000000000401',
               amount: 100,
               category: 'subscription',
               status: 'pending',
-              member_id: 'test-member-1',
+              member_id: '00000000-0000-4000-8000-000000000101',
               payment_method: 'card',
               created_at: new Date().toISOString()
             },
@@ -108,7 +108,7 @@ jest.unstable_mockModule('../../../src/config/database.js', () => ({
       update: jest.fn(() => ({
         eq: jest.fn(() => Promise.resolve({
           data: {
-            id: 'test-payment-1',
+            id: '00000000-0000-4000-8000-000000000401',
             status: 'completed'
           },
           error: null
@@ -126,7 +126,7 @@ describe('Payment Integration Tests', () => {
 
   beforeAll(() => {
     // Use the same JWT_SECRET as setup.js
-    const JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-for-testing-only';
+    const JWT_SECRET = process.env.JWT_SECRET;
 
     // Generate test tokens
     financialManagerToken = jwt.sign({
@@ -140,7 +140,7 @@ describe('Payment Integration Tests', () => {
     }, JWT_SECRET, { expiresIn: '1h' });
 
     memberToken = jwt.sign({
-      id: 'test-member-1',
+      id: '00000000-0000-4000-8000-000000000101',
       phone: '0501234567',
       role: 'member',
       membershipNumber: 'SH001'
@@ -265,7 +265,7 @@ describe('Payment Integration Tests', () => {
 
     test('should reject without authentication', async () => {
       const response = await request(app)
-        .get('/api/payments/test-payment-1');
+        .get('/api/payments/00000000-0000-4000-8000-000000000401');
 
       expect(response.status).toBeGreaterThanOrEqual(401);
       expect(response.body.success).toBe(false);
@@ -273,27 +273,27 @@ describe('Payment Integration Tests', () => {
 
     test('should allow financial manager to get payment', async () => {
       const response = await request(app)
-        .get('/api/payments/test-payment-1')
+        .get('/api/payments/00000000-0000-4000-8000-000000000401')
         .set('Authorization', `Bearer ${financialManagerToken}`);
 
       if (response.body.success) {
         expect(response.status).toBe(200);
-        expect(response.body).toHaveProperty('payment');
-        expect(response.body.payment).toHaveProperty('id');
-        expect(response.body.payment).toHaveProperty('amount');
-        expect(response.body.payment).toHaveProperty('category');
+        expect(response.body).toHaveProperty('data');
+        expect(response.body.data).toHaveProperty('id');
+        expect(response.body.data).toHaveProperty('amount');
+        expect(response.body.data).toHaveProperty('category');
       }
     });
 
     test('should allow member to get their own payment', async () => {
       const response = await request(app)
-        .get('/api/payments/test-payment-1')
+        .get('/api/payments/00000000-0000-4000-8000-000000000401')
         .set('Authorization', `Bearer ${memberToken}`);
 
       // Member can view payments they're authorized for
       if (response.body.success) {
         expect(response.status).toBe(200);
-        expect(response.body).toHaveProperty('payment');
+        expect(response.body).toHaveProperty('data');
       }
     });
 
@@ -313,7 +313,7 @@ describe('Payment Integration Tests', () => {
 
     test('should reject without authentication', async () => {
       const response = await request(app)
-        .put('/api/payments/test-payment-1/status')
+        .put('/api/payments/00000000-0000-4000-8000-000000000401/status')
         .send({ status: 'completed' });
 
       expect(response.status).toBeGreaterThanOrEqual(401);
@@ -322,7 +322,7 @@ describe('Payment Integration Tests', () => {
 
     test('should reject status update by member', async () => {
       const response = await request(app)
-        .put('/api/payments/test-payment-1/status')
+        .put('/api/payments/00000000-0000-4000-8000-000000000401/status')
         .set('Authorization', `Bearer ${memberToken}`)
         .send({ status: 'completed' });
 
@@ -371,7 +371,7 @@ describe('Payment Integration Tests', () => {
 
     test('should reject without authentication', async () => {
       const response = await request(app)
-        .post('/api/payments/test-payment-1/process')
+        .post('/api/payments/00000000-0000-4000-8000-000000000401/process')
         .send({});
 
       expect(response.status).toBeGreaterThanOrEqual(401);
@@ -380,7 +380,7 @@ describe('Payment Integration Tests', () => {
 
     test('should reject processing by member', async () => {
       const response = await request(app)
-        .post('/api/payments/test-payment-1/process')
+        .post('/api/payments/00000000-0000-4000-8000-000000000401/process')
         .set('Authorization', `Bearer ${memberToken}`)
         .send({});
 
@@ -390,7 +390,7 @@ describe('Payment Integration Tests', () => {
 
     test('should allow financial manager to process payment', async () => {
       const response = await request(app)
-        .post('/api/payments/test-payment-1/process')
+        .post('/api/payments/00000000-0000-4000-8000-000000000401/process')
         .set('Authorization', `Bearer ${financialManagerToken}`)
         .send({
           payment_method: 'card',
@@ -408,7 +408,7 @@ describe('Payment Integration Tests', () => {
     test('should return proper error for already processed payment', async () => {
       // First process
       await request(app)
-        .post('/api/payments/test-payment-1/process')
+        .post('/api/payments/00000000-0000-4000-8000-000000000401/process')
         .set('Authorization', `Bearer ${financialManagerToken}`)
         .send({
           payment_method: 'card'
@@ -416,14 +416,14 @@ describe('Payment Integration Tests', () => {
 
       // Second process attempt
       const response = await request(app)
-        .post('/api/payments/test-payment-1/process')
+        .post('/api/payments/00000000-0000-4000-8000-000000000401/process')
         .set('Authorization', `Bearer ${financialManagerToken}`)
         .send({
           payment_method: 'card'
         });
 
       if (!response.body.success) {
-        expect(response.body.message || response.body.error_code).toBeTruthy();
+        expect(response.body.message || response.body.error || response.body.error_code).toBeTruthy();
       }
     });
   });

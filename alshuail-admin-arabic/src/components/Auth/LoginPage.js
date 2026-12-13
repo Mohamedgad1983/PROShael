@@ -11,20 +11,10 @@ const LoginPage = ({ onLogin = () => {} }) => {
   const navigate = useNavigate();
   const [formData, setFormData] = useState({
     phone: '',
-    password: '',
-    role: 'user_member' // Default to regular member
+    password: ''
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  // All RBAC roles for Al-Shuail system
-  const roles = [
-    { value: 'super_admin', label: 'المدير الأعلى' },
-    { value: 'financial_manager', label: 'المدير المالي' },
-    { value: 'family_tree_admin', label: 'مدير شجرة العائلة' },
-    { value: 'occasions_initiatives_diyas_admin', label: 'مدير المناسبات والمبادرات والديات' },
-    { value: 'user_member', label: 'عضو عادي' }
-  ];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -32,7 +22,7 @@ const LoginPage = ({ onLogin = () => {} }) => {
     setError('');
 
     try {
-      const result = await login(formData.phone.trim(), formData.password.trim(), formData.role);
+      const result = await login(formData.phone.trim(), formData.password.trim());
 
       if (result.success) {
         // Check if password change is required
@@ -138,44 +128,6 @@ const LoginPage = ({ onLogin = () => {} }) => {
             />
           </div>
 
-          <div className="form-group">
-            <label htmlFor="role">الدور الوظيفي</label>
-            <select
-              id="role"
-              name="role"
-              value={formData.role}
-              onChange={handleInputChange}
-              className="role-select"
-              required
-              style={{
-                width: '100%',
-                padding: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                color: 'white',
-                fontSize: '16px',
-                fontFamily: 'inherit',
-                cursor: 'pointer',
-                outline: 'none',
-                transition: 'all 0.3s ease'
-              }}
-            >
-              {roles.map(role => (
-                <option
-                  key={role.value}
-                  value={role.value}
-                  style={{
-                    backgroundColor: '#2a5298',
-                    color: 'white'
-                  }}
-                >
-                  {role.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
           {error && (
             <div className="error-message">
               {error}
@@ -198,9 +150,7 @@ const LoginPage = ({ onLogin = () => {} }) => {
               <strong>بيانات تجريبية:</strong><br />
               الهاتف: +96550123456<br />
               كلمة المرور: كلمة مرور مؤقتة من الإدارة<br />
-              <span style={{ fontSize: '11px', opacity: 0.8 }}>
-                يمكن اختيار أي دور وظيفي للتجربة
-              </span>
+              تُحدَّد الصلاحيات تلقائياً من الخادم
             </small>
           </div>
         </div>

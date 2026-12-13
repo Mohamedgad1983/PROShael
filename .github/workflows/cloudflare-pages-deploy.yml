@@ -34,18 +34,15 @@ jobs:
       - name: Build
         run: |
           cd alshuail-admin-arabic
+          # API URL and feature flags come from alshuail-admin-arabic/.env.production,
+          # the same values used for manual production deploys.
           NODE_OPTIONS="--max-old-space-size=8192" GENERATE_SOURCEMAP=false npm run build
-        env:
-          REACT_APP_API_URL: ${{ secrets.REACT_APP_API_URL || 'https://api.alshailfund.com' }}
 
+      # cloudflare/pages-action was removed from GitHub; wrangler-action is its replacement.
+      # Pushes to main deploy to production; other branches and PRs get previews.
       - name: Publish to Cloudflare Pages
-        id: cloudflare
-        uses: cloudflare/pages-action@v1
+        uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: '425423960a5734e5ede200086b63fb4c'
-          projectName: alshuail-admin
-          directory: alshuail-admin-arabic/build
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          branch: ${{ github.ref_name }}
-          wranglerVersion: '3'
+          command: pages deploy alshuail-admin-arabic/build --project-name=alshuail-admin --branch=${{ github.head_ref || github.ref_name }} --commit-hash=${{ github.sha }}

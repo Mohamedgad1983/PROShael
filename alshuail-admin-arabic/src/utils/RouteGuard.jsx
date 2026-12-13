@@ -6,6 +6,14 @@ import { Navigate } from 'react-router-dom';
 
 import { logger } from './logger';
 
+const STANDARD_ADMIN_ROLES = ['admin', 'super_admin', 'moderator', 'financial_manager'];
+const MARRIAGE_COMMITTEE_ROLE = 'marriage_committee_chair';
+const MARRIAGE_SUPPORT_ADMIN_PATH = '/admin/marriage-support';
+
+const isMarriageSupportAdminPath = () =>
+  window.location.pathname === MARRIAGE_SUPPORT_ADMIN_PATH ||
+  window.location.pathname.startsWith(`${MARRIAGE_SUPPORT_ADMIN_PATH}/`);
+
 /**
  * AdminRoute - Protects admin-only routes
  * Redirects members to mobile dashboard
@@ -21,10 +29,15 @@ export const AdminRoute = ({ children }) => {
     return <Navigate to="/login" replace />;
   }
 
-  // Check user role - Include financial_manager for subscription access
-  const adminRoles = ['admin', 'super_admin', 'moderator', 'financial_manager'];
+  const isStandardAdmin = STANDARD_ADMIN_ROLES.includes(user.role);
+  const isMarriageCommitteeChair = user.role === MARRIAGE_COMMITTEE_ROLE;
 
-  if (!adminRoles.includes(user.role)) {
+  if (isMarriageCommitteeChair && !isMarriageSupportAdminPath()) {
+    logger.warn('Marriage committee chair attempted to access another admin module');
+    return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
+  }
+
+  if (!isStandardAdmin && !isMarriageCommitteeChair) {
     // User is a member, redirect to mobile dashboard
     logger.warn('Member attempted to access admin route, redirecting to mobile');
     return <Navigate to="/mobile/dashboard" replace />;
@@ -67,7 +80,7 @@ export const MemberRoute = ({ children }) => {
   }
 
   // Allow admins to view member pages (for testing/support)
-  if (['admin', 'super_admin', 'moderator', 'financial_manager'].includes(user.role)) {
+  if (STANDARD_ADMIN_ROLES.includes(user.role)) {
     logger.debug('MemberRoute: Admin accessing member route for testing/support, allowing access');
     return children;
   }
@@ -90,8 +103,10 @@ export const PublicRoute = ({ children }) => {
   if (user && token) {
     if (user.role === 'member') {
       return <Navigate to="/mobile/dashboard" replace />;
-    } else if (['admin', 'super_admin', 'moderator', 'financial_manager'].includes(user.role)) {
+    } else if (STANDARD_ADMIN_ROLES.includes(user.role)) {
       return <Navigate to="/admin/dashboard" replace />;
+    } else if (user.role === MARRIAGE_COMMITTEE_ROLE) {
+      return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
     }
   }
 
@@ -149,6 +164,8 @@ export const RoleBasedRedirect = () => {
     case 'moderator':
     case 'financial_manager':
       return <Navigate to="/admin/dashboard" replace />;
+    case MARRIAGE_COMMITTEE_ROLE:
+      return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
     default:
       logger.error('Unknown user role:', { role: user.role });
       return <Navigate to="/login" replace />;

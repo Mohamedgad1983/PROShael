@@ -3,6 +3,7 @@ import { useState, useEffect, createContext, useContext } from 'react'
 import { DataCacheProvider } from './contexts/DataCacheContext'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import Tayseer from './pages/Tayseer'
 import FamilyTree from './pages/FamilyTree'
 import BranchDetail from './pages/BranchDetail'
 import Notifications from './pages/Notifications'
@@ -119,6 +120,8 @@ function App() {
                   <Dashboard />
                 </ProtectedRoute>
               } />
+              <Route path="/tayseer" element={<ProtectedRoute><Tayseer /></ProtectedRoute>} />
+
               <Route path="/family-tree" element={
                 <ProtectedRoute>
                   <FamilyTree />

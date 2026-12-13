@@ -2,11 +2,6 @@
  * Authentication Helper Utilities
  * Handles token refresh and session management
  */
-import { API_ORIGIN } from './apiConfig';
-import { logger } from './logger';
-
-const API_URL = API_ORIGIN;
-
 /**
  * Check if token is expired
  */
@@ -52,43 +47,7 @@ export const getValidToken = () => {
  */
 export const refreshTokenIfNeeded = async () => {
   const token = localStorage.getItem('token');
-  const refreshToken = localStorage.getItem('refreshToken');
-
-  if (!token || !refreshToken) {
-    return false;
-  }
-
-  // Check if token will expire in next 5 minutes
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    const expirationTime = payload.exp * 1000;
-    const timeUntilExpiry = expirationTime - Date.now();
-
-    if (timeUntilExpiry < 5 * 60 * 1000) { // Less than 5 minutes
-      // Attempt to refresh token
-      const response = await fetch(`${API_URL}/api/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        localStorage.setItem('token', data.token);
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
-        }
-        return true;
-      }
-    }
-
-    return true; // Token still valid
-  } catch (error) {
-    logger.error('Token refresh error:', { error });
-    return false;
-  }
+  return Boolean(token && !isTokenExpired(token));
 };
 
 /**
@@ -107,29 +66,12 @@ export const authenticatedFetch = async (url, options = {}) => {
     },
   });
 
-  // If unauthorized, try refreshing token once
+  // Expired/revoked sessions require a fresh login; tokens are never revived.
   if (response.status === 401) {
-    const refreshed = await refreshTokenIfNeeded();
-    if (refreshed) {
-      // Retry with new token
-      token = localStorage.getItem('token');
-      return fetch(url, {
-        ...options,
-        headers: {
-          ...options.headers,
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-    } else {
-      // Redirect to appropriate login page
-      const currentPath = window.location.pathname;
-      if (currentPath.startsWith('/mobile/')) {
-        window.location.href = '/mobile/login';
-      } else {
-        window.location.href = '/login';
-      }
-      return null;
-    }
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
+    window.location.href = '/login';
+    return null;
   }
 
   return response;

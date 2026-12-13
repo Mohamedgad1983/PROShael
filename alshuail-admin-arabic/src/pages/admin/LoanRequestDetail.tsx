@@ -8,17 +8,21 @@
  *   • status timeline
  *   • role-aware action panel:
  *       Fund staff:   start review → approve / reject → forward → disburse
- *       Institution:  explicit approve / reject → upload Najiz acknowledgment
+ *       Institution:  explicit approve / reject (with reason) → upload Najiz
  *
  * The component is intentionally self-contained — no Redux/Context — so it
  * stays easy to drop into other admin pages later.
  */
 
+import { ReportSummary, ReportPDFButton } from '../../components/Reports/FinancialReport';
+import { programDetailReport, loanMetrics } from '../../utils/programFinancialReports';
 import React,{ useEffect,useMemo,useRef,useState } from 'react';
 import {
 DOCUMENT_LABELS_AR,isBroujRole,isFundRole,LoanRequest,loanService,LoanStatus,STATUS_COLORS,STATUS_LABELS_AR
 } from '../../services/loanService';
 import { API_ORIGIN } from '../../utils/apiConfig';
+import RepaymentPlanCard from '../../components/Financing/RepaymentPlanCard';
+import { nextMonthClampedDate } from '../../utils/financingPolicy';
 
 interface Props {
   loanId: string;
@@ -42,14 +46,57 @@ const formatDateTime = (s: string | undefined | null) => {
   }
 };
 
-/** Build a download URL the static-uploads pipeline can serve. */
-const fileUrl = (path?: string) => {
-  if (!path) return '#';
-  // Backend serves uploads at /uploads/<path>. The path stored already
-  // includes the BUCKET_NAME segment (e.g. member-documents/...).
-  if (path.startsWith('http')) return path;
-  return `${API_ORIGIN}/uploads/${path.replace(/^\/+/, '')}`;
+/** Resolve signed document endpoints while retaining legacy upload support. */
+export const fileUrl = (path?: string | null) => {
+  const rawPath = path?.trim();
+  if (!rawPath) return null;
+
+  try {
+    const isAbsolute = /^https?:\/\//i.test(rawPath);
+    const parsed = new URL(rawPath, `${API_ORIGIN}/`);
+
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+
+    // A relative signed URL must stay on the API origin. Rewriting it as a
+    // legacy /uploads path would discard the authorization boundary.
+    const isSignedDocumentPath = /^\/api\/documents\/file\/[^/]+$/i.test(parsed.pathname);
+    if (isSignedDocumentPath) {
+      const signed = new URL(parsed.pathname, isAbsolute ? parsed.origin : API_ORIGIN);
+      signed.search = parsed.search;
+      signed.hash = parsed.hash;
+      return signed.toString();
+    }
+
+    // Preserve third-party URLs. Local upload URLs and stored relative paths
+    // remain supported during the migration to signed document delivery.
+    const isLocalUploadPath = /^\/(?:api\/)?uploads(?:\/|$)/i.test(parsed.pathname);
+    if (isAbsolute && !isLocalUploadPath) return parsed.toString();
+
+    const relativePath = parsed.pathname
+      .replace(/^\/+/, '')
+      .replace(/^(?:api\/)?uploads(?:\/|$)/i, '')
+      .replace(/^(?:member-documents\/)+/i, '');
+
+    if (!relativePath) return null;
+
+    const normalized = new URL(
+      `/uploads/member-documents/${relativePath}`,
+      isAbsolute ? parsed.origin : API_ORIGIN
+    );
+    normalized.search = parsed.search;
+    normalized.hash = parsed.hash;
+    return normalized.toString();
+  } catch {
+    return null;
+  }
 };
+
+// Must match the backend's minimum rejection-reason length.
+const MIN_REJECTION_REASON_LENGTH = 5;
+
+// Stages where the institution may still record its own rejection
+// (mirrors the backend's allowedFrom for /brouj/loans/:id/reject).
+const INSTITUTION_DECISION_STATUSES: LoanStatus[] = ['forwarded_to_brouj', 'brouj_processing'];
 
 const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
   const [loan, setLoan] = useState<LoanRequest | null>(null);
@@ -59,8 +106,12 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
   const [actionInFlight, setActionInFlight] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectBox, setShowRejectBox] = useState(false);
+  // Who is rejecting: the fund, or the institution recording its decision.
+  const [rejectMode, setRejectMode] = useState<'fund' | 'institution'>('fund');
   const [disburseAmount, setDisburseAmount] = useState('');
   const [showDisburseBox, setShowDisburseBox] = useState(false);
+  const [installmentCount, setInstallmentCount] = useState('10');
+  const [firstDueDate, setFirstDueDate] = useState(nextMonthClampedDate);
 
   // Brouj-specific file inputs (Najiz + legacy processing document).
   const najizInputRef = useRef<HTMLInputElement | null>(null);
@@ -101,28 +152,32 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
 
   // ─── action runners ─────────────────────────────────────────────────────────
 
-  const runAction = async (label: string, fn: () => Promise<unknown>) => {
+  const runAction = async (
+    label: string,
+    fn: () => Promise<unknown>,
+    successMessage?: string
+  ): Promise<boolean> => {
     setActionInFlight(label);
     setError(null);
     setInfo(null);
     try {
-      const result = await fn() as LoanRequest | undefined;
-      const delivery = result?.notification_delivery;
-      const deliveryText = delivery?.deliveredVia === 'push'
-        ? ' وتم إشعار العضو داخل التطبيق وعبر التنبيه الفوري'
-        : delivery?.deliveredVia === 'whatsapp'
-          ? ' وتم إشعار العضو داخل التطبيق وواتساب'
-          : delivery?.inAppStored
-            ? ' وتم حفظ الإشعار داخل حساب العضو'
-            : '';
-      setInfo(`${label} بنجاح${deliveryText}`);
+      await fn();
+      if (successMessage) setInfo(successMessage);
       await refresh();
+      return true;
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'فشل تنفيذ الإجراء';
       setError(msg);
+      return false;
     } finally {
       setActionInFlight(null);
     }
+  };
+
+  const openRejectBox = (mode: 'fund' | 'institution') => {
+    setRejectMode(mode);
+    setRejectReason('');
+    setShowRejectBox(true);
   };
 
   // Visible action buttons depend on (role, current status). This single
@@ -168,29 +223,35 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
           </ActionButton>
         );
       }
-      // Fund rejection belongs to the fund-review stages only. Once forwarded,
-      // the institution records its own auditable decision below.
-      if (['submitted', 'under_fund_review', 'approved_by_fund'].includes(status)) {
+      // Reject is allowed at any non-terminal state.
+      if (!['completed', 'rejected', 'cancelled'].includes(status)) {
         buttons.push(
           <ActionButton key="reject" tone="danger" loading={actionInFlight === 'reject'}
-            onClick={() => setShowRejectBox(true)}>
-            رفض الطلب
+            onClick={() => openRejectBox('fund')}>
+            {brouj && INSTITUTION_DECISION_STATUSES.includes(status) ? 'رفض الطلب (الصندوق)' : 'رفض الطلب'}
           </ActionButton>
         );
       }
     }
 
     if (brouj) {
+      // The institution records an explicit, auditable decision first.
       if (status === 'forwarded_to_brouj') {
         buttons.push(
-          <ActionButton key="brouj-approve" tone="success" loading={actionInFlight === 'institution-approve'}
-            onClick={() => runAction('اعتماد المؤسسة', () => loanService.broujApprove(loanId))}>
+          <ActionButton key="institution-approve" tone="success" loading={actionInFlight === 'institution-approve'}
+            onClick={() => runAction(
+              'institution-approve',
+              () => loanService.broujApprove(loanId),
+              'تم تسجيل موافقة المؤسسة وبدء المعالجة'
+            )}>
             موافقة المؤسسة وبدء المعالجة
           </ActionButton>
         );
+      }
+      if (INSTITUTION_DECISION_STATUSES.includes(status)) {
         buttons.push(
-          <ActionButton key="brouj-reject" tone="danger" loading={actionInFlight === 'institution-reject'}
-            onClick={() => setShowRejectBox(true)}>
+          <ActionButton key="institution-reject" tone="danger" loading={actionInFlight === 'institution-reject'}
+            onClick={() => openRejectBox('institution')}>
             رفض المؤسسة مع ذكر السبب
           </ActionButton>
         );
@@ -208,14 +269,6 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
           <ActionButton key="fee" tone="success" loading={actionInFlight === 'fee'}
             onClick={() => feeInputRef.current?.click()}>
             تأكيد استكمال المعالجة
-          </ActionButton>
-        );
-      }
-      if (['brouj_processing', 'najiz_uploaded', 'fee_collected'].includes(status)) {
-        buttons.push(
-          <ActionButton key="brouj-reject-late" tone="danger" loading={actionInFlight === 'institution-reject'}
-            onClick={() => setShowRejectBox(true)}>
-            رفض المؤسسة مع ذكر السبب
           </ActionButton>
         );
       }
@@ -239,7 +292,7 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
         <div style={modalHeader}>
           <button onClick={onClose} style={closeButton}>✕</button>
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: '#1e293b' }}>
-            {loan?.sequence_number ? <><span>طلب </span><span dir="ltr" style={{ display: 'inline-block' }}>{loan.sequence_number}</span></> : 'تفاصيل الطلب'}
+            {loan?.sequence_number ? `طلب ${loan.sequence_number}` : 'تفاصيل الطلب'}
           </h2>
         </div>
 
@@ -264,19 +317,9 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
                 >
                   {STATUS_LABELS_AR[loan.status]}
                 </span>
-                <div style={{ display: 'flex', gap: 30, alignItems: 'center' }}>
-                  {loan.requested_item_amount && (
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={kpiLabel}>المبلغ المطلوب للسلعة</div>
-                      <div style={kpiValue}>{formatSAR(loan.requested_item_amount)}</div>
-                    </div>
-                  )}
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={kpiLabel}>قيمة السلعة الإجمالية</div>
-                    <div style={{ ...kpiValue, fontSize: 22, color: '#4338ca' }}>{formatSAR(loan.loan_amount)}</div>
-                  </div>
-                </div>
+                <ReportPDFButton report={programDetailReport(loan, 'loan')} />
               </div>
+              <ReportSummary metrics={loanMetrics(loan)} />
 
               {/* Rejection reason banner */}
               {loan.status === 'rejected' && loan.rejection_reason && (
@@ -307,6 +350,8 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
                 )}
               </div>
 
+              {loan.repayment_plan && <RepaymentPlanCard plan={loan.repayment_plan} />}
+
               {/* Documents */}
               <div style={cardStyle}>
                 <h3 style={cardTitle}>المرفقات</h3>
@@ -314,33 +359,48 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
                   <p style={{ color: '#64748b' }}>لا توجد مرفقات</p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10 }}>
-                    {loan.documents.map((d) => (
-                      <a
-                        key={d.id}
-                        href={fileUrl(d.file_path)}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={docCardStyle}
-                      >
-                        <div style={{ fontSize: 22 }}>📄</div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontWeight: 600, fontSize: 13, color: '#1e293b' }}>
-                            {DOCUMENT_LABELS_AR[d.document_type] || d.document_type}
+                    {loan.documents.map((d) => {
+                      const downloadUrl = fileUrl(d.signed_url || d.file_path);
+                      const content = (
+                        <>
+                          <div style={{ fontSize: 22 }}>📄</div>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: '#1e293b' }}>
+                              {DOCUMENT_LABELS_AR[d.document_type] || d.document_type}
+                            </div>
+                            {d.original_name && (
+                              <div style={{ fontSize: 11, color: '#64748b', direction: 'ltr', textAlign: 'right' }}>
+                                {d.original_name}
+                              </div>
+                            )}
+                            {d.uploaded_at && (
+                              <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                                {formatDateTime(d.uploaded_at)}
+                              </div>
+                            )}
                           </div>
-                          {d.original_name && (
-                            <div style={{ fontSize: 11, color: '#64748b', direction: 'ltr', textAlign: 'right' }}>
-                              {d.original_name}
-                            </div>
-                          )}
-                          {d.uploaded_at && (
-                            <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                              {formatDateTime(d.uploaded_at)}
-                            </div>
-                          )}
+                          <div style={{ fontSize: 12, color: downloadUrl ? '#4338ca' : '#94a3b8', fontWeight: 600 }}>
+                            {downloadUrl ? 'تنزيل' : 'غير متاح'}
+                          </div>
+                        </>
+                      );
+
+                      return downloadUrl ? (
+                        <a
+                          key={d.id}
+                          href={downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={docCardStyle}
+                        >
+                          {content}
+                        </a>
+                      ) : (
+                        <div key={d.id} style={docCardStyle} aria-label="المرفق غير متاح للتنزيل">
+                          {content}
                         </div>
-                        <div style={{ fontSize: 12, color: '#4338ca', fontWeight: 600 }}>تنزيل</div>
-                      </a>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -386,8 +446,12 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
 
                 {showRejectBox && (
                   <div style={inlineBoxStyle}>
-                    <div style={{ marginBottom: 5, fontWeight: 700 }}>سبب الرفض الذي سيظهر للعضو</div>
-                    <div style={{ marginBottom: 8, color: '#64748b', fontSize: 12 }}>السبب إلزامي، وسيُحفظ في سجل الطلب ويرسل للعضو.</div>
+                    <div style={{ marginBottom: 5, fontWeight: 700 }}>
+                      {rejectMode === 'institution' ? 'سبب رفض المؤسسة' : 'سبب الرفض'}
+                    </div>
+                    <div style={{ marginBottom: 8, color: '#64748b', fontSize: 12 }}>
+                      السبب إلزامي (5 أحرف على الأقل)، ويُحفظ في سجل الطلب ويظهر للعضو.
+                    </div>
                     <textarea
                       value={rejectReason}
                       onChange={(e) => setRejectReason(e.target.value)}
@@ -398,21 +462,28 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
                     <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                       <ActionButton
                         tone="danger"
-                        loading={actionInFlight === 'reject'}
+                        loading={actionInFlight === 'reject' || actionInFlight === 'institution-reject'}
                         onClick={async () => {
-                          if (rejectReason.trim().length < 5) {
+                          const reason = rejectReason.trim();
+                          if (reason.length < MIN_REJECTION_REASON_LENGTH) {
                             setError('اكتب سبباً واضحاً للرفض لا يقل عن 5 أحرف');
                             return;
                           }
-                          const institutionStage = ['forwarded_to_brouj', 'brouj_processing', 'najiz_uploaded', 'fee_collected'].includes(loan.status);
-                          await runAction(
-                            institutionStage ? 'رفض المؤسسة' : 'رفض الطلب',
-                            () => institutionStage
-                              ? loanService.broujReject(loanId, rejectReason.trim())
-                              : loanService.reject(loanId, rejectReason.trim())
-                          );
-                          setShowRejectBox(false);
-                          setRejectReason('');
+                          const ok = rejectMode === 'institution'
+                            ? await runAction(
+                              'institution-reject',
+                              () => loanService.broujReject(loanId, reason),
+                              'تم تسجيل رفض المؤسسة وإبلاغ العضو بالسبب'
+                            )
+                            : await runAction(
+                              'reject',
+                              () => loanService.reject(loanId, reason),
+                              'تم رفض الطلب وإبلاغ العضو بالسبب'
+                            );
+                          if (ok) {
+                            setShowRejectBox(false);
+                            setRejectReason('');
+                          }
                         }}
                       >
                         تأكيد الرفض
@@ -426,25 +497,64 @@ const LoanRequestDetail: React.FC<Props> = ({ loanId, onClose, onChange }) => {
 
                 {showDisburseBox && (
                   <div style={inlineBoxStyle}>
-                    <div style={{ marginBottom: 8, fontWeight: 600 }}>المبلغ المصروف فعلياً (ر.س)</div>
+                    <div style={{ marginBottom: 10, fontWeight: 700, color: '#123d2d' }}>إعداد الصرف وجدول الأقساط</div>
+                    <div style={{ marginBottom: 8, fontWeight: 600 }}>مبلغ شراء السلعة المصروف (ر.س)</div>
                     <input
                       type="number"
                       value={disburseAmount}
                       onChange={(e) => setDisburseAmount(e.target.value)}
-                      placeholder={String(loan.loan_amount || '')}
+                      placeholder={String(loan.requested_item_amount || loan.loan_amount || '')}
                       style={{ ...textareaStyle, height: 40 }}
                     />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+                      <label style={{ fontSize: 12, color: '#475569' }}>
+                        عدد شهور الأقساط (بحد أقصى سنة)
+                        <select
+                          value={installmentCount}
+                          onChange={(e) => setInstallmentCount(e.target.value)}
+                          style={{ ...textareaStyle, height: 40, marginTop: 5 }}
+                        >
+                          {Array.from({ length: 12 }, (_, index) => index + 1).map((count) => (
+                            <option key={count} value={count}>{count} {count === 10 ? '— الافتراضي' : ''}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label style={{ fontSize: 12, color: '#475569' }}>
+                        تاريخ أول قسط
+                        <input
+                          type="date"
+                          value={firstDueDate}
+                          onChange={(e) => setFirstDueDate(e.target.value)}
+                          style={{ ...textareaStyle, height: 40, marginTop: 5 }}
+                        />
+                      </label>
+                    </div>
+                    <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: '#ecfdf5', color: '#065f46', fontSize: 12 }}>
+                      الرسوم: {formatSAR(loan.financing_fee_amount ?? loan.admin_fee_amount)} · إجمالي السداد: {formatSAR(
+                        Number(loan.requested_item_amount || loan.loan_amount || 0) + Number((loan.financing_fee_amount ?? loan.admin_fee_amount) || 0)
+                      )}
+                    </div>
                     <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                       <ActionButton
                         tone="success"
                         loading={actionInFlight === 'disburse'}
                         onClick={async () => {
-                          const amount = Number(disburseAmount || loan.loan_amount);
+                          const amount = Number(disburseAmount || loan.requested_item_amount || loan.loan_amount);
+                          const months = Number(installmentCount);
                           if (!Number.isFinite(amount) || amount <= 0) {
                             alert('المبلغ غير صالح');
                             return;
                           }
-                          await runAction('disburse', () => loanService.recordDisbursement(loanId, amount));
+                          if (!Number.isInteger(months) || months < 1 || months > 12 || !firstDueDate) {
+                            alert('يرجى تحديد عدد الأقساط وتاريخ أول قسط');
+                            return;
+                          }
+                          await runAction('disburse', () => loanService.recordDisbursement(
+                            loanId,
+                            amount,
+                            months,
+                            firstDueDate
+                          ));
                           setShowDisburseBox(false);
                           setDisburseAmount('');
                         }}
@@ -602,17 +712,6 @@ const topCardStyle: React.CSSProperties = {
   display: 'flex',
   justifyContent: 'space-between',
   alignItems: 'center',
-};
-
-const kpiLabel: React.CSSProperties = {
-  fontSize: 11,
-  color: '#64748b',
-};
-
-const kpiValue: React.CSSProperties = {
-  fontSize: 17,
-  fontWeight: 700,
-  color: '#1e293b',
 };
 
 const detailGrid: React.CSSProperties = {

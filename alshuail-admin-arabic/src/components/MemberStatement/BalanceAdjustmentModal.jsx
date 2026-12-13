@@ -263,7 +263,7 @@ const BalanceAdjustmentModal = ({ isOpen, onClose, member, onSuccess }) => {
           <div className="current-balance-display">
             <div className="balance-label">الرصيد الحالي</div>
             <div className="balance-value">
-              {new Intl.NumberFormat('en-US').format(balanceSummary?.member?.current_balance || member?.balance || 0)} ريال
+              {new Intl.NumberFormat('en-US').format(balanceSummary?.member?.current_balance ?? member?.current_balance ?? 0)} ريال
             </div>
           </div>
 

@@ -878,3 +878,13 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Tree-only people have no membership status or subscription. */
+.status-badge.tree-only-badge {
+  width: auto;
+  padding: 0 10px;
+  border-radius: 12px;
+  white-space: nowrap;
+  background: #f1f5f9;
+  color: #334155;
+}

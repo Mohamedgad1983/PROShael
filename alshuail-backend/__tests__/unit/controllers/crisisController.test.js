@@ -234,20 +234,21 @@ describe('Crisis Controller Unit Tests', () => {
       expect(status).toBe('sufficient');
     });
 
-    test('should generate payment record structure', () => {
+    test('should keep an unverified bank transfer pending for approval', () => {
       const payment = {
         payer_id: 'member-123',
         amount: 500,
         category: 'contribution',
-        status: 'completed',
-        payment_method: 'online',
+        status: 'pending',
+        payment_method: 'bank_transfer',
         title: 'مساهمة في الصندوق',
         created_at: new Date().toISOString()
       };
 
       expect(payment.payer_id).toBeDefined();
       expect(payment.amount).toBe(500);
-      expect(payment.status).toBe('completed');
+      expect(payment.status).toBe('pending');
+      expect(payment.payment_method).toBe('bank_transfer');
     });
   });
 

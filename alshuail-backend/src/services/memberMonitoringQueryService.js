@@ -11,6 +11,7 @@
 
 import { log } from '../utils/logger.js';
 import { query } from './database.js';
+import { SUBSCRIPTION_POLICY, toFiniteAmount } from '../constants/subscriptionPolicy.js';
 
 // Cache for statistics (5-minute TTL)
 const statsCache = {
@@ -56,7 +57,7 @@ export async function buildMemberMonitoringQuery(filters = {}) {
     } = filters;
 
     const offset = (page - 1) * limit;
-    const minimumBalance = 3600; // Required minimum balance (6 years x 600 SAR)
+    const minimumBalance = SUBSCRIPTION_POLICY.MAX_BALANCE;
 
     // Build dynamic SQL query
     const conditions = [];
@@ -120,11 +121,12 @@ export async function buildMemberMonitoringQuery(filters = {}) {
     // Step 2: Map member data with balances from database
     // Use stored balance fields (current_balance, balance, total_balance) instead of recalculating from payments
     const memberMonitoringData = members.map((member) => {
-      // Get balance from member record - prioritize current_balance, then balance, then total_balance
-      const memberBalance = parseFloat(member.current_balance) ||
-                           parseFloat(member.balance) ||
-                           parseFloat(member.total_balance) ||
-                           0;
+      // current_balance is authoritative. A legitimate zero must never fall
+      // through to stale legacy columns such as balance/total_balance.
+      const memberBalance = Math.min(
+        SUBSCRIPTION_POLICY.MAX_BALANCE,
+        toFiniteAmount(member.current_balance)
+      );
 
       // Handle different name field variations
       const memberName = member.full_name || member.name || member.fullName ||
@@ -209,16 +211,16 @@ function filterByBalance(members, operator, amount, min, max) {
       return members.filter(m => m.balance >= min && m.balance <= max);
 
     case 'compliant':
-      return members.filter(m => m.balance >= 3600);
+      return members.filter(m => m.balance >= SUBSCRIPTION_POLICY.MAX_BALANCE);
 
     case 'non-compliant':
-      return members.filter(m => m.balance < 3600);
+      return members.filter(m => m.balance < SUBSCRIPTION_POLICY.MAX_BALANCE);
 
     case 'critical':
       return members.filter(m => m.balance < 1000);
 
     case 'excellent':
-      return members.filter(m => m.balance >= 5000);
+      return members.filter(m => m.balance >= SUBSCRIPTION_POLICY.MAX_BALANCE);
 
     default:
       return members;
@@ -229,8 +231,7 @@ function filterByBalance(members, operator, amount, min, max) {
  * Get compliance status based on balance
  */
 function getComplianceStatus(balance) {
-  if (balance >= 5000) {return 'excellent';}
-  if (balance >= 3600) {return 'compliant';}
+  if (balance >= SUBSCRIPTION_POLICY.MAX_BALANCE) {return 'excellent';}
   if (balance >= 1000) {return 'non-compliant';}
   return 'critical';
 }
@@ -251,9 +252,8 @@ function calculateStatistics(members) {
     byTribalSection: {},
     balanceRanges: {
       '0-999': 0,
-      '1000-3599': 0,
-      '3600-4999': 0,
-      '5000+': 0
+      '1000-2999': 0,
+      '3000': 0
     }
   };
 
@@ -261,16 +261,13 @@ function calculateStatistics(members) {
 
   members.forEach(member => {
     // Compliance counts
-    if (member.balance >= 5000) {
+    if (member.balance >= SUBSCRIPTION_POLICY.MAX_BALANCE) {
       stats.excellent++;
       stats.compliant++;
-      stats.balanceRanges['5000+']++;
-    } else if (member.balance >= 3600) {
-      stats.compliant++;
-      stats.balanceRanges['3600-4999']++;
+      stats.balanceRanges['3000']++;
     } else if (member.balance >= 1000) {
       stats.nonCompliant++;
-      stats.balanceRanges['1000-3599']++;
+      stats.balanceRanges['1000-2999']++;
     } else {
       stats.critical++;
       stats.nonCompliant++;

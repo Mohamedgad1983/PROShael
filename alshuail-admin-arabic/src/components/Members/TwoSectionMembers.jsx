@@ -1,5 +1,6 @@
 import React,{ useCallback,useEffect,useRef,useState } from 'react';
 import { memberService } from '../../services/memberService';
+import { API_BASE_URL } from '../../utils/apiConfig';
 import { logger } from '../../utils/logger';
 import ArabicSelect from './ArabicSelect';
 import CompactAddMember from './CompactAddMember';
@@ -13,6 +14,7 @@ EyeIcon,KeyIcon,MagnifyingGlassIcon,PencilIcon,
 TrashIcon,UserPlusIcon,XMarkIcon
 } from '@heroicons/react/24/outline';
 import './TwoSectionMembers.css';
+import { getMemberStatus } from './memberDisplay';
 
 const TwoSectionMembers = () => {
   const [members, setMembers] = useState([]);
@@ -23,6 +25,10 @@ const TwoSectionMembers = () => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
   const [activeEditTab, setActiveEditTab] = useState('personal'); // 'personal', 'address', 'account'
+  const editDialogRef = useRef(null);
+  useEffect(() => {
+    if (showEditModal && editDialogRef.current && !editDialogRef.current.open) editDialogRef.current.showModal();
+  }, [showEditModal]);
   const searchTimeoutRef = useRef(null);
   const [filters, setFilters] = useState({
     status: '',
@@ -246,7 +252,7 @@ const TwoSectionMembers = () => {
         'الاسم الكامل': member.full_name,
         'رقم الهاتف': member.phone,
         'البريد الإلكتروني': member.email || '',
-        'الحالة': member.status === 'active' ? 'نشط' : 'غير نشط',
+        'الحالة': getMemberStatus(member).label,
         'اكتمال الملف': member.profile_completed ? 'مكتمل' : 'غير مكتمل'
       }));
 
@@ -431,7 +437,7 @@ const TwoSectionMembers = () => {
     setResetPasswordLoading(true);
     try {
       const token = localStorage.getItem('token') || localStorage.getItem('alshuail_token');
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/password-management/reset-to-default`, {
+      const response = await fetch(`${API_BASE_URL}/password-management/reset-to-default`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -439,12 +445,15 @@ const TwoSectionMembers = () => {
         },
         body: JSON.stringify({ memberId: editingMember.id })
       });
-      const data = await response.json();
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await response.json()
+        : null;
 
-      if (data.success) {
+      if (response.ok && data?.success) {
         alert(`تم إصدار كلمة مرور مؤقتة بنجاح: ${data.temporaryPassword || 'راجع السجل'}`);
       } else {
-        alert(data.message || 'فشل إعادة تعيين كلمة المرور');
+        alert(data?.message || `فشل إعادة تعيين كلمة المرور (رمز ${response.status})`);
       }
     } catch (error) {
       logger.error('Reset password error:', { error });
@@ -811,7 +820,7 @@ const TwoSectionMembers = () => {
             </div>
           ) : (
             <div className="members-table-container">
-              <table className="members-table">
+              <table className="members-table member-directory-table" aria-label="بيانات الأعضاء">
                 <thead>
                   <tr>
                     <th>الاسم الكامل</th>
@@ -864,21 +873,21 @@ const TwoSectionMembers = () => {
                       }}
                     >
                       <td className="member-name">{member.full_name}</td>
-                      <td className="member-phone">{member.phone}</td>
+                      <td className="member-phone">{member.phone || "—"}</td>
                       <td className="member-email">{member.email || '-'}</td>
                       <td className="member-gender">{member.gender === 'male' ? 'ذكر' : member.gender === 'female' ? 'أنثى' : '-'}</td>
                       <td className="member-tribal">{member.tribal_section || '-'}</td>
                       <td>
-                        <span className={`status-badge ${member.status}`}>
-                          {member.status === 'active' ? 'نشط' : 'غير نشط'}
+                        <span className={`directory-status ${getMemberStatus(member).value}`}>
+                          {getMemberStatus(member).label}
                         </span>
                       </td>
                       <td>
-                        <span className={`profile-badge ${member.profile_completed ? 'complete' : 'incomplete'}`}>
+                        <span className={`directory-profile ${member.profile_completed ? 'complete' : 'incomplete'}`}>
                           {member.profile_completed ? 'مكتمل' : 'غير مكتمل'}
                         </span>
                       </td>
-                      <td className="actions-cell">
+                      <td><div className="directory-actions">
                         <button
                           className="action-btn view"
                           title="عرض"
@@ -914,7 +923,7 @@ const TwoSectionMembers = () => {
                             (عرض فقط - {getUserRole()})
                           </span>
                         )}
-                      </td>
+                      </div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -981,35 +990,35 @@ const TwoSectionMembers = () => {
 
       {/* Edit Member Modal - Full Page */}
       {showEditModal && editingMember && (
-        <div className="edit-member-fullpage" dir="rtl">
+        <dialog ref={editDialogRef} onCancel={handleCloseEditModal} className="edit-member-fullpage" aria-modal="true" aria-labelledby="edit-member-title" dir="rtl">
             <div className="modal-header">
-              <h2>تعديل بيانات العضو</h2>
-              <button className="close-btn" onClick={handleCloseEditModal}>
+              <h2 id="edit-member-title">تعديل بيانات العضو</h2>
+              <button className="close-btn" aria-label="إغلاق تعديل العضو" onClick={handleCloseEditModal}>
                 <XMarkIcon style={{ width: '24px', height: '24px' }} />
               </button>
             </div>
 
             <div className="modal-body">
               {/* Section Headers */}
-              <div className="section-tabs">
-                <div
+              <div className="section-tabs" role="tablist" aria-label="أقسام بيانات العضو">
+                <button type="button" role="tab" aria-selected={activeEditTab === 'personal'}
                   className={`tab ${activeEditTab === 'personal' ? 'active' : ''}`}
                   onClick={() => setActiveEditTab('personal')}
                 >
                   المعلومات الشخصية
-                </div>
-                <div
+                </button>
+                <button type="button" role="tab" aria-selected={activeEditTab === 'address'}
                   className={`tab ${activeEditTab === 'address' ? 'active' : ''}`}
                   onClick={() => setActiveEditTab('address')}
                 >
                   العنوان والعمل
-                </div>
-                <div
+                </button>
+                <button type="button" role="tab" aria-selected={activeEditTab === 'account'}
                   className={`tab ${activeEditTab === 'account' ? 'active' : ''}`}
                   onClick={() => setActiveEditTab('account')}
                 >
                   معلومات الحساب
-                </div>
+                </button>
               </div>
 
               <div className="form-sections">
@@ -1031,7 +1040,7 @@ const TwoSectionMembers = () => {
 
                     <div className="form-group" style={{ width: '100%' }}>
                       <label style={{ marginBottom: '8px', display: 'block' }}>رقم الهاتف *</label>
-                      <div style={{
+                      <div className="admin-phone-fields" style={{
                         display: 'grid',
                         gridTemplateColumns: '1fr 180px',
                         gap: '12px',
@@ -1462,7 +1471,7 @@ const TwoSectionMembers = () => {
                 <span>💾</span> حفظ التغييرات
               </button>
             </div>
-        </div>
+        </dialog>
       )}
 
     </div>

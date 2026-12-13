@@ -219,15 +219,18 @@ describe('Initiatives Routes Unit Tests', () => {
       expect(params.id).toBeDefined();
     });
 
-    test('should require member_id', () => {
-      const body = {};
-      const hasMemberId = !!body.member_id;
+    test('should derive member_id from the authenticated session', () => {
+      const request = {
+        user: { id: 'member-123' },
+        body: { amount: 100.00 }
+      };
 
-      expect(hasMemberId).toBe(false);
+      expect(request.body.member_id).toBeUndefined();
+      expect(request.user.id).toBe('member-123');
     });
 
     test('should require amount', () => {
-      const body = { member_id: 'member-123' };
+      const body = {};
       const hasAmount = !!body.amount;
 
       expect(hasAmount).toBe(false);
@@ -240,24 +243,22 @@ describe('Initiatives Routes Unit Tests', () => {
       expect(isValid).toBe(true);
     });
 
-    test('should accept optional message', () => {
+    test('should accept optional notes', () => {
       const body = {
-        member_id: 'member-123',
         amount: 100.00,
-        message: 'بارك الله فيكم'
+        notes: 'بارك الله فيكم'
       };
 
-      expect(body.message).toBeDefined();
+      expect(body.notes).toBeDefined();
     });
 
-    test('should accept anonymous flag', () => {
+    test('should accept a stable client request id for idempotency', () => {
       const body = {
-        member_id: 'member-123',
         amount: 100.00,
-        is_anonymous: true
+        client_request_id: '33c65aec-65f7-4b70-b97c-e958177ecdd6'
       };
 
-      expect(body.is_anonymous).toBe(true);
+      expect(body.client_request_id).toBeDefined();
     });
   });
 

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:go_router/go_router.dart';
-import '../../utils/num_utils.dart';
 import 'package:provider/provider.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:intl/intl.dart';
@@ -65,7 +64,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> with SingleTickerProvid
   }
 
   String _formatCurrency(dynamic amount) {
-    final num = asDouble(amount);
+    final num = (amount ?? 0).toDouble();
     return NumberFormat('#,##0', 'ar').format(num);
   }
 
@@ -156,7 +155,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> with SingleTickerProvid
                             'الرصيد الحالي',
                             '${_formatCurrency(authProvider.balance)} ر.س',
                             Icons.account_balance_wallet,
-                            authProvider.balance >= 3600
+                            authProvider.balance >= 3000
                                 ? Colors.green
                                 : authProvider.balance >= 500 
                                     ? Colors.orange 

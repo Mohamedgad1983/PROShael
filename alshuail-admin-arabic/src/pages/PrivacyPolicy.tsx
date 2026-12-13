@@ -27,7 +27,7 @@ const PrivacyPolicy: React.FC = () => {
           <p className="text-center text-gray-500 mb-8">Privacy Policy</p>
 
           <p className="text-gray-600 mb-6 text-center">
-            آخر تحديث: {new Date().toLocaleDateString('ar-SA', { year: 'numeric', month: 'long', day: 'numeric' })}
+            آخر تحديث: 2 سبتمبر 2026
           </p>
 
           {/* Introduction */}

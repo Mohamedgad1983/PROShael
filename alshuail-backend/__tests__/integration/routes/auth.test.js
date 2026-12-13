@@ -6,7 +6,12 @@
 import { describe, test, expect, beforeAll, jest } from '@jest/globals';
 import request from 'supertest';
 import express from 'express';
-import authRoutes from '../../../src/routes/auth.js';
+
+// ESM dependencies are evaluated before beforeAll. Configure the explicitly
+// test-only login fixture before importing the authentication router.
+process.env.ALLOW_TEST_MEMBER_LOGINS = 'true';
+process.env.TEST_MEMBER_PASSWORD = 'test123';
+const { default: authRoutes } = await import('../../../src/routes/auth.js');
 
 // Create test app
 const app = express();
@@ -32,10 +37,7 @@ jest.unstable_mockModule('../../../src/config/database.js', () => ({
 describe('Auth Integration Tests', () => {
 
   beforeAll(() => {
-    // Set test environment variables
-    process.env.JWT_SECRET = 'test-jwt-secret-key-for-testing';
-    process.env.ALLOW_TEST_MEMBER_LOGINS = 'true';
-    process.env.TEST_MEMBER_PASSWORD = 'test123';
+    expect(process.env.JWT_SECRET).toBeTruthy();
   });
 
   describe('POST /api/auth/login (Admin Login)', () => {
@@ -433,7 +435,7 @@ describe('Auth Integration Tests', () => {
       if (response.body.success) {
         expect(response.body.user.role).toBe('member');
         expect(response.body.user.phone).toBe('0501234567');
-        expect(response.body.user.membershipNumber).toBe('SH001');
+        expect(response.body.user.membershipNumber).toBe('TEST-001');
       }
     });
   });
@@ -446,7 +448,7 @@ describe('Auth Integration Tests', () => {
       const loginResponse = await request(app)
         .post('/api/auth/member-login')
         .send({
-          phone: '0555555555',
+          phone: '0501234567',
           password: 'test123' // Use TEST_MEMBER_PASSWORD
         });
 
@@ -508,8 +510,8 @@ describe('Auth Integration Tests', () => {
         .post('/api/auth/change-password')
         .set('Authorization', `Bearer ${validMemberToken}`)
         .send({
-          current_password: '123456',
-          new_password: 'newpassword123'
+          current_password: 'test123',
+          new_password: 'StrongTest!123'
         });
 
       expect(response.status).toBe(200);

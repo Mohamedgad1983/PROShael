@@ -199,4 +199,4 @@ This project follows [Semantic Versioning](https://semver.org/):
 
 ---
 
-**For detailed API changes, see [API.md](docs/API.md)**
+**For detailed API changes, see [API.md](docs/architecture/API.md)**

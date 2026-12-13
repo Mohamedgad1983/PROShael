@@ -1,5 +1,5 @@
 /**
- * Family Financing Request Service (التمويل العائلي)
+ * Loan Request Service (طلبات السلف)
  *
  * Wraps the backend's three URL trees:
  *   /api/admin/loans   ← fund staff (super_admin, admin, financial_manager)
@@ -12,6 +12,7 @@
 
 import axios,{ AxiosInstance } from 'axios';
 import { API_BASE_URL } from '../utils/apiConfig';
+import type { RepaymentPlan } from './financingRepaymentTypes';
 
 const client: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -51,6 +52,8 @@ export interface LoanDocument {
     | 'financial_statement'
     | 'najiz_acknowledgment'
     | 'fee_receipt';
+  signed_url?: string;
+  /** @deprecated Legacy responses only; new detail responses use signed_url. */
   file_path?: string;
   file_size?: number;
   file_type?: string;
@@ -70,14 +73,6 @@ export interface LoanStatusHistoryEntry {
   changed_by_name_ar?: string;
 }
 
-export interface NotificationDelivery {
-  success: boolean;
-  deliveredVia?: 'push' | 'whatsapp' | 'in_app' | null;
-  inAppStored?: boolean;
-  notificationId?: string | null;
-  error?: string | null;
-}
-
 export interface LoanRequest {
   id: string;
   sequence_number: string;
@@ -94,6 +89,8 @@ export interface LoanRequest {
   loan_amount: string | number;
   admin_fee_rate: string | number;
   admin_fee_amount: string | number;
+  financing_fee_amount?: string | number | null;
+  total_repayment_amount?: string | number | null;
   admin_fee_collected: boolean;
   status: LoanStatus;
   member_phone?: string;
@@ -117,7 +114,7 @@ export interface LoanRequest {
   updated_at: string;
   documents?: LoanDocument[];
   history?: LoanStatusHistoryEntry[];
-  notification_delivery?: NotificationDelivery;
+  repayment_plan?: RepaymentPlan | null;
 }
 
 interface ApiEnvelope<T> {
@@ -144,18 +141,21 @@ export interface LoanListFilters {
  * `/api/brouj/loans`. Both endpoints accept the same query params and the
  * server enforces the brouj filter — so this is just URL selection.
  */
-function urlBase(): string {
-  let role = '';
+export function currentLoanUserRole(): string {
   try {
     const userData = localStorage.getItem('user_data') || localStorage.getItem('user');
     if (userData) {
       const u = JSON.parse(userData);
-      role = u?.role || u?.user?.role || '';
+      return u?.role || u?.user?.role || '';
     }
   } catch {
     // ignore — default to admin path
   }
-  return role === 'brouj_partner' ? '/brouj/loans' : '/admin/loans';
+  return '';
+}
+
+function urlBase(): string {
+  return currentLoanUserRole() === 'brouj_partner' ? '/brouj/loans' : '/admin/loans';
 }
 
 // ─── api ──────────────────────────────────────────────────────────────────────
@@ -212,8 +212,19 @@ export const loanService = {
     return res.data.data;
   },
 
-  async recordDisbursement(id: string, amount: number, note?: string): Promise<LoanRequest> {
-    const res = await client.post<ApiEnvelope<LoanRequest>>(`/admin/loans/${id}/disburse`, { amount, note });
+  async recordDisbursement(
+    id: string,
+    amount: number,
+    installmentCount: number,
+    firstDueDate: string,
+    note?: string
+  ): Promise<LoanRequest> {
+    const res = await client.post<ApiEnvelope<LoanRequest>>(`/admin/loans/${id}/disburse`, {
+      amount,
+      installment_count: installmentCount,
+      first_due_date: firstDueDate,
+      note,
+    });
     if (!res.data.success || !res.data.data) {
       throw new Error(res.data.message || res.data.error || 'فشل تنفيذ الإجراء');
     }
@@ -221,6 +232,7 @@ export const loanService = {
   },
 
   // ─── Brouj-side actions ──────────────────────────────────────────────────────
+  /** Institution decision: approve a forwarded request and start processing. */
   async broujApprove(id: string, note?: string): Promise<LoanRequest> {
     const res = await client.post<ApiEnvelope<LoanRequest>>(`/brouj/loans/${id}/approve`, { note });
     if (!res.data.success || !res.data.data) {
@@ -229,6 +241,7 @@ export const loanService = {
     return res.data.data;
   },
 
+  /** Institution decision: reject with a mandatory reason (min 5 chars server-side). */
   async broujReject(id: string, reason: string): Promise<LoanRequest> {
     const res = await client.post<ApiEnvelope<LoanRequest>>(`/brouj/loans/${id}/reject`, { reason });
     if (!res.data.success || !res.data.data) {
@@ -310,6 +323,22 @@ export function isFundRole(role?: string): boolean {
   return ['super_admin', 'admin', 'financial_manager'].includes(role || '');
 }
 
+/**
+ * Statuses the brouj_partner list returns (mirrors the backend's
+ * statusFilterForRole), including rejected so institution rejections stay visible.
+ */
+export const BROUJ_VISIBLE_STATUSES: LoanStatus[] = [
+  'forwarded_to_brouj',
+  'brouj_processing',
+  'najiz_uploaded',
+  'fee_collected',
+  'ready_for_disbursement',
+  'completed',
+  'rejected',
+];
+
 export function isBroujRole(role?: string): boolean {
+  // The backend deliberately allows super_admin to complete the Brouj stage
+  // when the fund and the partner workflow are managed by the same operator.
   return role === 'brouj_partner' || role === 'super_admin';
 }

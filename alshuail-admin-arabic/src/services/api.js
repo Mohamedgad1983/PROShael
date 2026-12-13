@@ -160,38 +160,9 @@ class APIService {
   }
 
   async handleAuthError() {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        logger.warn('🔑 No token found, redirecting to login...');
-        this.redirectToLogin();
-        return;
-      }
-
-      // Try to refresh the token
-      const response = await fetch(`${this.baseURL}/api/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.token) {
-          localStorage.setItem('token', data.token);
-          logger.debug('🔑 Token refreshed successfully');
-          return;
-        }
-      }
-
-      logger.warn('🔑 Token refresh failed, redirecting to login...');
-      this.redirectToLogin();
-    } catch (refreshError) {
-      logger.error('🔑 Token refresh error:', { refreshError });
-      this.redirectToLogin();
-    }
+    logger.warn('🔑 Session expired or revoked; redirecting to login');
+    localStorage.removeItem('refreshToken');
+    this.redirectToLogin();
   }
 
   redirectToLogin() {

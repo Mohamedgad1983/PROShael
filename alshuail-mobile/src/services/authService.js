@@ -1,16 +1,16 @@
 /**
  * Authentication Service
- * Handles WhatsApp OTP authentication
+ * Handles SMS OTP authentication
  * 
  * Updated: December 2, 2025
- * - Changed to WhatsApp OTP flow
+ * - Changed to SMS OTP flow
  * - Endpoints: /otp/send, /otp/verify
  */
 import api, { setAuthToken } from '../utils/api'
 
 const authService = {
   /**
-   * Send OTP via WhatsApp
+   * Send OTP via SMS
    * @param {string} phone - Phone number (05xxxxxxxx or +966xxxxxxxx)
    * @returns {Promise<{success: boolean, message: string, expiresIn?: number, memberName?: string}>}
    */
@@ -56,7 +56,7 @@ const authService = {
   },
 
   /**
-   * Resend OTP via WhatsApp
+   * Resend OTP via SMS
    * @param {string} phone - Phone number
    * @returns {Promise<{success: boolean, message: string, expiresIn?: number}>}
    */
@@ -73,8 +73,8 @@ const authService = {
   },
 
   /**
-   * Check WhatsApp service status
-   * @returns {Promise<{success: boolean, whatsapp: object, testMode: boolean}>}
+   * Check SMS service status
+   * @returns {Promise<{success: boolean, sms: object, testMode: boolean}>}
    */
   checkOTPStatus: async () => {
     try {

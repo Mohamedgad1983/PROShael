@@ -15,7 +15,7 @@ const MemberMonitoringTable = memo(({
   }, [onSort]);
 
   const getStatusIcon = (status) => {
-    if (status === 'compliant') {
+    if (status === 'compliant' || status === 'excellent') {
       return <CheckCircleIcon className="w-5 h-5 text-green-600" />;
     } else if (status === 'critical') {
       return <ExclamationTriangleIcon className="w-5 h-5 text-red-600" />;
@@ -32,8 +32,8 @@ const MemberMonitoringTable = memo(({
 
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="loading-spinner"></div>
+      <div className="mon-loading-container">
+        <div className="mon-loading-spinner"></div>
         <p>جاري تحميل البيانات...</p>
       </div>
     );
@@ -41,21 +41,21 @@ const MemberMonitoringTable = memo(({
 
   if (!members || members.length === 0) {
     return (
-      <div className="empty-state">
+      <div className="mon-empty-state">
         <p>لا توجد بيانات للعرض</p>
       </div>
     );
   }
 
   return (
-    <div className="table-container">
-      <table className="monitoring-table">
+    <div className="mon-table-container">
+      <table className="mon-monitoring-table" aria-label="أرصدة الأعضاء والالتزام المالي">
         <thead>
           <tr>
             <th onClick={() => handleSort('memberId')}>
               رقم العضوية
               {sortField === 'memberId' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -63,7 +63,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('fullName')}>
               اسم العضو
               {sortField === 'fullName' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -71,7 +71,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('phone')}>
               رقم الجوال
               {sortField === 'phone' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -79,7 +79,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('tribalSection')}>
               الشعبة
               {sortField === 'tribalSection' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -87,7 +87,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('currentBalance')}>
               الرصيد الحالي
               {sortField === 'currentBalance' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -95,7 +95,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('requiredPayment')}>
               المطلوب
               {sortField === 'requiredPayment' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -103,7 +103,7 @@ const MemberMonitoringTable = memo(({
             <th onClick={() => handleSort('lastPaymentDate')}>
               آخر دفعة
               {sortField === 'lastPaymentDate' && (
-                <span className={`sort-arrow ${sortDirection}`}>
+                <span className={`mon-sort-arrow ${sortDirection}`}>
                   {sortDirection === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -114,39 +114,39 @@ const MemberMonitoringTable = memo(({
         </thead>
         <tbody>
           {members.map((member) => (
-            <tr key={member.id} className={`member-row ${member.statusClass}`}>
+            <tr key={member.id} className={`mon-member-row ${member.statusClass}`}>
               <td>{member.memberId}</td>
-              <td className="member-name">{member.fullName}</td>
-              <td>{member.phone}</td>
+              <td className="mon-member-name">{member.fullName}</td>
+              <td dir="ltr">{member.phone || "—"}</td>
               <td>{member.tribalSection}</td>
-              <td className={`balance ${member.currentBalance < 0 ? 'negative' : 'positive'}`}>
+              <td className={`mon-balance ${member.currentBalance < 0 ? 'negative' : 'positive'}`}>
                 {formatAmount(member.currentBalance)}
               </td>
-              <td className="required-payment" style={{ color: member.requiredPayment > 0 ? '#dc2626' : '#16a34a', fontWeight: '600' }}>
+              <td className={`mon-required-payment ${member.requiredPayment > 0 ? "is-due" : "is-clear"}`} style={{ color: member.requiredPayment > 0 ? '#dc2626' : '#16a34a', fontWeight: '600' }}>
                 {formatAmount(member.requiredPayment)}
               </td>
               <td>{member.lastPaymentDate || 'لا توجد'}</td>
-              <td className="status-cell">
+              <td><div className="mon-status-cell">
                 {getStatusIcon(member.status)}
-                <span className={`status-badge ${member.status}`}>
+                <span className={`mon-status-badge ${member.status}`}>
                   {member.statusText}
-                </span>
+                </span></div>
               </td>
-              <td className="actions-cell">
+              <td><div className="mon-actions-cell">
                 <button
-                  className="action-button view"
+                  className="mon-action-button mon-view"
                   onClick={() => onViewMemberDetails(member)}
                   title="عرض التفاصيل"
                 >
                   عرض
                 </button>
                 <button
-                  className="action-button contact"
+                  className="mon-action-button mon-contact"
                   onClick={() => onContactMember(member)}
                   title="التواصل"
                 >
                   تواصل
-                </button>
+                </button></div>
               </td>
             </tr>
           ))}

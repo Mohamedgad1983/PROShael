@@ -11,7 +11,7 @@ describe('Authentication Security Tests', () => {
   let memberToken;
 
   beforeAll(() => {
-    const jwtSecret = config.jwt.secret || 'test-secret';
+    const jwtSecret = config.jwt.secret;
 
     // Generate valid tokens
     validToken = jwt.sign(
@@ -113,19 +113,30 @@ describe('Authentication Security Tests', () => {
     });
   });
 
-  describe('Public Endpoint Access', () => {
-    test('should allow access to member-monitoring without token', async () => {
+  describe('Sensitive Reporting Endpoint Access', () => {
+    test('should reject member-monitoring access without token', async () => {
       const response = await request(app)
-        .get('/api/member-monitoring/stats');
+        .get('/api/member-monitoring')
+        .expect(401);
 
-      expect(response.status).not.toBe(401);
+      expect(response.body.error).toBe('Authentication required');
     });
 
-    test('should allow access to dashboard stats without token', async () => {
+    test('should reject dashboard stats access without token', async () => {
       const response = await request(app)
-        .get('/api/dashboard/stats');
+        .get('/api/dashboard/stats')
+        .expect(401);
 
-      expect(response.status).not.toBe(401);
+      expect(response.body.error).toBe('Authentication required');
+    });
+
+    test('should reject dashboard stats access with a malformed token', async () => {
+      const response = await request(app)
+        .get('/api/dashboard/stats')
+        .set('Authorization', 'Bearer malformed.token.here')
+        .expect(401);
+
+      expect(response.body.error).toBe('Invalid token');
     });
   });
 

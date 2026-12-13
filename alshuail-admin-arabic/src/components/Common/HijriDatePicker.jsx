@@ -1,7 +1,14 @@
 import { CalendarDaysIcon } from '@heroicons/react/24/outline';
 import { toGregorian,toHijri } from 'hijri-converter';
 import React,{ memo,useEffect,useState } from 'react';
-import CustomDropdown from './CustomDropdown';
+// Native controls keep calendar selection keyboard-accessible and avoid clipped popup menus.
+const CalendarSelect = ({ value, onChange, options, placeholder, required, label }) => (
+  <select aria-label={label} value={value} onChange={event => onChange(event.target.value)} required={required}>
+    <option value="">{placeholder}</option>
+    {value && !options.some(option => String(option.value) === String(value)) && <option value={value}>{value}</option>}
+    {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+  </select>
+);
 
 const HijriDatePicker = ({ value, onChange, required = false, label = "التاريخ" }) => {
   const [hijriDay, setHijriDay] = useState('');
@@ -81,7 +88,7 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
   };
 
   // Generate year options (current year ± 10)
-  const currentHijriYear = new Date().getFullYear() - 579; // Approximate current Hijri year
+  const currentHijriYear = toHijri(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()).hy;
   const yearOptions = [];
   for (let i = currentHijriYear - 10; i <= currentHijriYear + 10; i++) {
     yearOptions.push({ value: i, label: `${i} هـ` });
@@ -94,7 +101,7 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
   }
 
   return (
-    <div>
+    <div className="admin-date-field">
       <label style={{
         display: 'block',
         marginBottom: '12px',
@@ -105,7 +112,7 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
         {label} (التقويم الهجري) {required && <span style={{ color: '#FF0000' }}>*</span>}
       </label>
 
-      <div style={{
+      <div className="admin-hijri-fields" style={{
         display: 'grid',
         gridTemplateColumns: '90px 150px 110px',
         gap: '10px',
@@ -128,9 +135,10 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
           }}>
             اليوم
           </label>
-          <CustomDropdown
+          <CalendarSelect
             value={hijriDay ? parseInt(hijriDay) : ''}
             onChange={(val) => handleHijriChange(val.toString(), hijriMonth, hijriYear)}
+            label={`${label} - اليوم`}
             options={dayOptions}
             placeholder="--"
             required={required}
@@ -149,9 +157,10 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
           }}>
             الشهر
           </label>
-          <CustomDropdown
+          <CalendarSelect
             value={hijriMonth ? parseInt(hijriMonth) : ''}
             onChange={(val) => handleHijriChange(hijriDay, val.toString(), hijriYear)}
+            label={`${label} - الشهر`}
             options={hijriMonths}
             placeholder="اختر الشهر"
             required={required}
@@ -170,9 +179,10 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
           }}>
             السنة
           </label>
-          <CustomDropdown
+          <CalendarSelect
             value={hijriYear ? parseInt(hijriYear) : ''}
             onChange={(val) => handleHijriChange(hijriDay, hijriMonth, val.toString())}
+            label={`${label} - السنة`}
             options={yearOptions}
             placeholder="----"
             required={required}
@@ -196,7 +206,7 @@ const HijriDatePicker = ({ value, onChange, required = false, label = "التا�
           fontWeight: '600'
         }}>
           <CalendarDaysIcon style={{ width: '18px', height: '18px', color: '#0284C7' }} />
-          <span>التاريخ الميلادي: {new Date(gregorianDate).toLocaleDateString('ar-SA', {
+          <span>التاريخ الميلادي: {new Date(gregorianDate).toLocaleDateString('ar-SA-u-ca-gregory', {
             year: 'numeric',
             month: 'long',
             day: 'numeric'

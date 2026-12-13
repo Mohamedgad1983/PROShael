@@ -1,32 +1,32 @@
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
 import { config } from '../config/env.js';
+import { SUBSCRIPTION_POLICY, clampSubscriptionBalance } from '../constants/subscriptionPolicy.js';
 
 // Get crisis dashboard data - members below minimum balance
 export const getCrisisDashboard = async (req, res) => {
   try {
-    const minimumBalance = 3600; // Required minimum balance (6 years x 600 SAR)
+    const minimumBalance = SUBSCRIPTION_POLICY.MAX_BALANCE;
 
-    // Get all members with their current balance
+    // Financial dashboards must never replace a database failure with
+    // fabricated balances. Surface a retryable outage instead.
     let members;
     try {
       const { rows } = await query('SELECT * FROM members ORDER BY full_name');
       members = rows;
     } catch (membersErr) {
       log.error('Error fetching members', { error: membersErr.message });
-      // Return mock data if database is not ready
-      return res.json(getMockCrisisData());
+      return res.status(503).json({
+        success: false,
+        code: 'CRISIS_DATA_UNAVAILABLE',
+        error: 'بيانات لوحة الأزمة غير متاحة مؤقتاً، يرجى المحاولة لاحقاً',
+        data_source: 'unavailable'
+      });
     }
 
     // Calculate balances for each member
-    const memberBalances = await Promise.all(members.map(async (member) => {
-      // Get total payments for this member
-      const { rows: payments } = await query(
-        "SELECT amount FROM payments WHERE payer_id = $1 AND status = 'paid'",
-        [member.id]
-      );
-
-      const totalPaid = payments?.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0) || 0;
+    const memberBalances = members.map((member) => {
+      const totalPaid = clampSubscriptionBalance(member.current_balance);
 
       return {
         id: member.id,
@@ -41,7 +41,7 @@ export const getCrisisDashboard = async (req, res) => {
         percentageComplete: Math.min(100, (totalPaid / minimumBalance) * 100),
         lastPaymentDate: member.updated_at
       };
-    }));
+    });
 
     // Calculate statistics
     const totalMembers = memberBalances.length;
@@ -80,95 +80,25 @@ export const getCrisisDashboard = async (req, res) => {
   }
 };
 
-// Update member balance when payment is made
-export const updateMemberBalance = async (req, res) => {
-  try {
-    const { memberId, amount, type } = req.body;
+// Retired: this legacy endpoint used to manufacture a paid/online payment and
+// derive a balance without gateway evidence or an auditable adjustment. Keep
+// the route as an explicit tombstone so stale clients fail closed instead of
+// silently falling through to a different financial workflow.
+export const updateMemberBalance = (_req, res) => {
+  log.warn('Rejected retired crisis balance mutation endpoint', {
+    code: 'CRISIS_BALANCE_UPDATE_RETIRED'
+  });
 
-    // Record the payment
-    const { rows: paymentRows } = await query(
-      `INSERT INTO payments (payer_id, amount, category, status, payment_method, title, created_at)
-       VALUES ($1, $2, $3, 'paid', 'online', 'مساهمة في الصندوق', $4)
-       RETURNING *`,
-      [memberId, amount, type || 'contribution', new Date().toISOString()]
-    );
-
-    const payment = paymentRows[0];
-
-    // Get updated balance for this member
-    const { rows: allPayments } = await query(
-      "SELECT amount FROM payments WHERE payer_id = $1 AND status = 'paid'",
-      [memberId]
-    );
-
-    const newBalance = allPayments?.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0) || 0;
-
-    res.json({
-      success: true,
-      data: {
-        paymentId: payment.id,
-        memberId,
-        newBalance,
-        status: newBalance >= 3600 ? 'sufficient' : 'insufficient',
-        message: 'تم تحديث الرصيد بنجاح'
-      }
-    });
-  } catch (error) {
-    log.error('Error updating member balance', { error: error.message });
-    res.status(500).json({
-      success: false,
-      error: 'خطأ في تحديث الرصيد',
-      message: error.message
-    });
-  }
-};
-
-// Get mock data for development/testing
-function getMockCrisisData() {
-  const mockMembers = [];
-  const minimumBalance = 3000;
-
-  // Generate 288 mock members
-  for (let i = 1; i <= 288; i++) {
-    const balance = Math.random() * 5000; // Random balance 0-5000
-    mockMembers.push({
-      id: i,
-      memberId: `SH-${String(10000 + i)}`,
-      fullName: `عضو رقم ${i}`,
-      phone: `050${String(1000000 + i).padStart(7, '0')}`,
-      balance: Math.round(balance),
-      targetBalance: minimumBalance,
-      shortfall: Math.max(0, minimumBalance - balance),
-      status: balance >= minimumBalance ? 'sufficient' : 'insufficient',
-      percentageComplete: Math.min(100, (balance / minimumBalance) * 100),
-      lastPaymentDate: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000).toISOString()
-    });
-  }
-
-  const compliantMembers = mockMembers.filter(m => m.status === 'sufficient').length;
-  const totalShortfall = mockMembers.reduce((sum, m) => sum + m.shortfall, 0);
-
-  return {
-    success: true,
+  return res.status(410).json({
+    success: false,
+    code: 'CRISIS_BALANCE_UPDATE_RETIRED',
+    error: 'تم إيقاف تعديل الرصيد من لوحة الأزمات',
+    message: 'استخدم مسار تسويات الأرصدة المعتمد لإنشاء طلب مدقق وقابل للمراجعة',
     data: {
-      statistics: {
-        totalMembers: 288,
-        compliantMembers,
-        nonCompliantMembers: 288 - compliantMembers,
-        complianceRate: ((compliantMembers / 288) * 100).toFixed(1),
-        nonComplianceRate: (((288 - compliantMembers) / 288) * 100).toFixed(1),
-        totalShortfall: Math.round(totalShortfall),
-        minimumBalance,
-        lastUpdated: new Date().toISOString()
-      },
-      members: mockMembers,
-      criticalMembers: mockMembers
-        .filter(m => m.status === 'insufficient')
-        .sort((a, b) => b.shortfall - a.shortfall)
-        .slice(0, 50)
+      replacement: '/api/balance-adjustments'
     }
-  };
-}
+  });
+};
 
 // Get active crisis alerts and history for mobile app
 export const getCrisisAlerts = async (req, res) => {

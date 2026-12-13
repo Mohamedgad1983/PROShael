@@ -357,14 +357,24 @@ const MemberImport = () => {
                         <span className={`px-2 py-1 rounded text-xs font-medium ${
                           record.status === 'completed'
                             ? 'bg-green-100 text-green-800'
-                            : 'bg-red-100 text-red-800'
+                            : record.status === 'completed_with_errors'
+                              ? 'bg-amber-100 text-amber-800'
+                              : record.status === 'processing'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-red-100 text-red-800'
                         }`}>
-                          {record.status === 'completed' ? 'مكتمل' : 'فاشل'}
+                          {record.status === 'completed'
+                            ? 'مكتمل'
+                            : record.status === 'completed_with_errors'
+                              ? 'مكتمل مع أخطاء'
+                              : record.status === 'processing'
+                                ? 'قيد المعالجة'
+                                : 'فاشل'}
                         </span>
                       </div>
                       <div className="text-sm text-gray-600">
-                        <p>الملف: {record.filename}</p>
-                        <p>النجح: {record.success_count} | فشل: {record.failed_count}</p>
+                        <p>الملف: {record.file_name}</p>
+                        <p>نجح: {record.successful_rows ?? 0} | فشل: {record.failed_rows ?? 0}</p>
                       </div>
                     </div>
                   ))

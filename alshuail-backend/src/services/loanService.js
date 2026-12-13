@@ -23,26 +23,37 @@
  *   At any point while still on the member side: cancelled
  */
 
+import crypto from 'node:crypto';
 import { query, getClient } from './database.js';
+import { config } from '../config/env.js';
 import { log } from '../utils/logger.js';
 import { allocateSequence } from './sequenceGenerator.js';
 import { recordStatusChange } from './statusHistoryService.js';
 import { createMemberNotification } from './notificationService.js';
+import { alertStaff, FINANCE_REVIEWER_ROLES } from './staffAlertService.js';
+import {
+  DEFAULT_FINANCING_TIERS,
+  normalizeFinancingTiers,
+  resolveFinancingTier,
+} from './financingRepaymentService.js';
+import {
+  FAMILY_FINANCING_POLICY_VERSION,
+  FAMILY_FINANCING_TERMS_AR,
+  FAMILY_FINANCING_TERMS_VERSION,
+} from './familyFinancingPolicy.js';
 import {
   checkSubscriptionsPaid,
   checkProfileComplete,
   runAll,
 } from './eligibilityChecker.js';
 import {
-  FAMILY_FINANCING_TERMS_AR,
-  FAMILY_FINANCING_TERMS_VERSION,
-  FAMILY_FINANCING_TIERS,
-  normalizeFamilyFinancingTiers,
-  resolveFamilyFinancingTier,
-} from './familyFinancingPolicy.js';
+  LEGAL_SUBJECT_TYPE,
+  createInstanceFromApprovedTemplate,
+  getMemberDocument,
+} from './legalDocumentService.js';
+import { amountToArabicWords } from '../utils/arabicAmountWords.js';
 
 // ─── constants ────────────────────────────────────────────────────────────────
-
 export const LOAN_STATUS = Object.freeze({
   DRAFT:                  'draft',
   SUBMITTED:              'submitted',
@@ -79,32 +90,29 @@ const ALLOWED_TRANSITIONS = {
 // ─── notifications ────────────────────────────────────────────────────────────
 
 /**
- * Member-notification template per status. Statuses not in this map are silent
- * because they are member-owned actions such as cancellation.
+ * Push-notification template per status. Statuses NOT in this map are silent —
+ * actions the member performed themselves (`cancelled`). `brouj_processing`
+ * is the institution's explicit approval, so the member is told about it.
  *
  * Sent fire-and-forget AFTER the transition COMMIT — failures are logged but
  * never roll back the status change.
  */
 const STATUS_NOTIFICATIONS = {
-  [LOAN_STATUS.SUBMITTED]: {
-    title: 'تم استلام طلب التمويل العائلي',
-    body: (loan) => `تم استلام طلب التمويل العائلي رقم ${loan.sequence_number} بنجاح، وستصلك تحديثات كل مرحلة من خلال التطبيق.`,
-  },
   [LOAN_STATUS.UNDER_FUND_REVIEW]: {
-    title: 'جاري مراجعة طلب التمويل العائلي',
-    body: (loan) => `بدأ الصندوق مراجعة طلب التمويل العائلي رقم ${loan.sequence_number}.`,
+    title: 'جاري مراجعة طلب تمويل السلع',
+    body: (loan) => `تم استلام طلب تمويل السلع رقم ${loan.sequence_number} وجاري مراجعته من الصندوق.`,
   },
   [LOAN_STATUS.APPROVED_BY_FUND]: {
     title: 'تمت الموافقة المبدئية',
-    body: (loan) => `تمت موافقة الصندوق المبدئية على طلب التمويل العائلي رقم ${loan.sequence_number}. سيتم تحويله للمؤسسة.`,
+    body: (loan) => `تمت الموافقة على طلب تمويل السلع رقم ${loan.sequence_number}. سيتم تحويل الطلب للمؤسسة لاستكمال الإجراءات.`,
   },
   [LOAN_STATUS.FORWARDED_TO_BROUJ]: {
-    title: 'تم تحويل طلبك للمؤسسة',
-    body: (loan) => `تم تحويل طلب التمويل العائلي رقم ${loan.sequence_number} لمؤسسة بروز الريادة لاتخاذ القرار.`,
+    title: 'تم تحويل الطلب للمؤسسة',
+    body: (loan) => `تم تحويل طلب تمويل السلع رقم ${loan.sequence_number} لمؤسسة بروز الريادة لاستكمال الإجراءات عبر منصة ناجز.`,
   },
   [LOAN_STATUS.BROUJ_PROCESSING]: {
-    title: 'وافقت المؤسسة على طلب التمويل',
-    body: (loan) => `وافقت مؤسسة بروز الريادة على طلب التمويل العائلي رقم ${loan.sequence_number} وبدأت استكمال الإجراءات.`,
+    title: 'وافقت المؤسسة على طلبك',
+    body: (loan) => `وافقت مؤسسة بروز الريادة على طلب تمويل السلع رقم ${loan.sequence_number} وبدأت استكمال الإجراءات.`,
   },
   [LOAN_STATUS.NAJIZ_UPLOADED]: {
     title: 'تم تجهيز إقرار ناجز',
@@ -116,17 +124,17 @@ const STATUS_NOTIFICATIONS = {
   },
   [LOAN_STATUS.READY_FOR_DISBURSEMENT]: {
     title: 'جاهز للصرف',
-    body: (loan) => `طلب التمويل العائلي رقم ${loan.sequence_number} جاهز للصرف من الصندوق.`,
+    body: (loan) => `طلب تمويل السلع رقم ${loan.sequence_number} جاهز للصرف من الصندوق.`,
   },
   [LOAN_STATUS.COMPLETED]: {
-    title: 'تم صرف التمويل العائلي',
-    body: (loan) => `تم صرف التمويل العائلي رقم ${loan.sequence_number} وتفعيل جدول الأقساط.`,
+    title: 'تم صرف تمويل السلعة',
+    body: (loan) => `تم صرف تمويل السلعة للطلب رقم ${loan.sequence_number} وتفعيل جدول الأقساط.`,
   },
   [LOAN_STATUS.REJECTED]: {
-    title: 'تم رفض طلب التمويل العائلي',
+    title: 'تم رفض طلب تمويل السلع',
     body: (loan) => {
       const reason = loan.rejection_reason ? ` السبب: ${loan.rejection_reason}.` : '';
-      return `تم رفض طلب التمويل العائلي رقم ${loan.sequence_number}.${reason} للاستفسار يرجى التواصل مع إدارة الصندوق.`;
+      return `تم رفض طلب تمويل السلع رقم ${loan.sequence_number}.${reason} للاستفسار يرجى التواصل مع إدارة الصندوق.`;
     },
   },
 };
@@ -140,9 +148,9 @@ const STATUS_NOTIFICATIONS = {
  */
 export async function dispatchStatusNotification(loan, toStatus) {
   const template = STATUS_NOTIFICATIONS[toStatus];
-  if (!template) {return { success: true, skipped: true, inAppStored: false };}
+  if (!template) {return;}
   try {
-    return await createMemberNotification(loan.member_id, {
+    await createMemberNotification(loan.member_id, {
       title: template.title,
       body: typeof template.body === 'function' ? template.body(loan) : template.body,
       type: 'family_financing_status_update',
@@ -150,7 +158,6 @@ export async function dispatchStatusNotification(loan, toStatus) {
       relatedType: 'family_financing',
       actionUrl: '/requests',
       data: {
-        type: 'loan_status_update',
         loan_id: String(loan.id),
         sequence_number: String(loan.sequence_number || ''),
         status: String(toStatus),
@@ -162,8 +169,46 @@ export async function dispatchStatusNotification(loan, toStatus) {
       loanId: loan.id,
       toStatus,
     });
-    return { success: false, inAppStored: false, error: err.message };
   }
+}
+
+/**
+ * After a new request commits: confirm receipt to the member (inbox + push,
+ * WhatsApp through the queue trigger) and alert finance reviewers on
+ * WhatsApp. Fire-and-forget; never affects the created request.
+ */
+function notifyLoanSubmitted(loan) {
+  const sequence = loan.sequence_number || '';
+  Promise.resolve().then(() => createMemberNotification(loan.member_id, {
+    title: 'تم استلام طلب تمويل السلع',
+    body: `تم استلام طلب تمويل السلع رقم ${sequence} وسيتم إشعارك عند مراجعته من الصندوق.`,
+    type: 'family_financing_status_update',
+    relatedId: loan.id,
+    relatedType: 'family_financing',
+    actionUrl: '/requests',
+    data: {
+      loan_id: String(loan.id),
+      sequence_number: String(sequence),
+      status: String(loan.status || LOAN_STATUS.SUBMITTED),
+    },
+  })).catch((err) => {
+    log.warn('[loanService] submission notification failed (non-fatal)', { error: err.message, loanId: loan.id });
+  });
+  const total = Number(loan.total_repayment_amount ?? loan.loan_amount);
+  alertStaff({
+    roles: FINANCE_REVIEWER_ROLES,
+    title: 'طلب تمويل سلع جديد بانتظار المراجعة',
+    body: [
+      `رقم الطلب: ${sequence}`,
+      loan.applicant_name ? `مقدم الطلب: ${loan.applicant_name}` : null,
+      Number.isFinite(total) ? `إجمالي التمويل: ${total} ريال` : null,
+    ].filter(Boolean).join(' - '),
+    eventType: 'family_financing_review',
+    relatedId: loan.id,
+    relatedType: 'family_financing',
+    idempotencyKey: `family_financing:${loan.id}:submitted`,
+    excludeMemberIds: [loan.member_id],
+  });
 }
 
 // ─── settings ─────────────────────────────────────────────────────────────────
@@ -178,11 +223,13 @@ export async function getLoanSettings() {
   if (rows.length === 0) {
     return {
       admin_fee_rate: 0,
-      min_loan_amount: 3000,
+      min_loan_amount: 1000,
       max_loan_amount: 10000,
       max_dbr: 0.50,
       allowed_employment_types: 'government',
-      financing_tiers: FAMILY_FINANCING_TIERS,
+      financing_tiers: DEFAULT_FINANCING_TIERS,
+      default_installment_count: 10,
+      max_installment_count: 12,
       enabled: true,
     };
   }
@@ -202,7 +249,7 @@ export async function checkLoanEligibility(memberId) {
     return {
       ok: false,
       code: 'LOAN_DISABLED',
-      message: 'خدمة التمويل العائلي غير متاحة حالياً',
+      message: 'خدمة تمويل السلع غير متاحة حالياً',
       message_en: 'Family financing is currently disabled',
     };
   }
@@ -217,19 +264,23 @@ export async function checkLoanEligibility(memberId) {
   return {
     ok: true,
     code: 'ELIGIBLE',
-    message: 'يمكنك التقديم على التمويل العائلي',
+    message: 'يمكنك التقديم على تمويل السلع',
     message_en: 'You can apply for family financing',
     settings: {
       min_loan_amount: Number(settings.min_loan_amount),
       max_loan_amount: Number(settings.max_loan_amount),
-      // Kept for older app/admin clients that still decode the field. New
-      // member UI must not display this as a separate fee.
       admin_fee_rate: 0,
       max_dbr: Number(settings.max_dbr),
       allowed_employment_types: String(settings.allowed_employment_types || 'government').split(','),
-      financing_tiers: normalizeFamilyFinancingTiers(settings.financing_tiers),
-      terms_version: FAMILY_FINANCING_TERMS_VERSION,
-      terms_text_ar: FAMILY_FINANCING_TERMS_AR,
+      financing_tiers: normalizeFinancingTiers(settings.financing_tiers),
+      default_installment_count: Number(settings.default_installment_count || 10),
+      max_installment_count: Number(settings.max_installment_count || 12),
+      legal_document_required: config.legalDocuments.enabled,
+      // New native iOS builds use the versioned server document. Keep the
+      // legacy terms only while the legal-document rollout is disabled so old
+      // installed clients can be retired without a sudden crash.
+      terms_version: config.legalDocuments.enabled ? null : FAMILY_FINANCING_TERMS_VERSION,
+      terms_text_ar: config.legalDocuments.enabled ? null : FAMILY_FINANCING_TERMS_AR,
     },
   };
 }
@@ -250,6 +301,7 @@ function applicantNameFromPayload(payload) {
     .replace(/\s+/g, ' ');
 }
 
+
 // ─── validation ───────────────────────────────────────────────────────────────
 
 /**
@@ -257,7 +309,7 @@ function applicantNameFromPayload(payload) {
  * settings. Returns null on success or { code, message, message_en } on
  * failure. Always called server-side regardless of what the client did.
  */
-export async function validateRequestPayload(payload) {
+export async function validateRequestPayload(payload, { preparingLegalDocument = false } = {}) {
   const settings = await getLoanSettings();
 
   const requiredFields = [
@@ -266,7 +318,9 @@ export async function validateRequestPayload(payload) {
     'employment_type',
     'monthly_salary',
     'monthly_obligations',
-    'terms_accepted',
+    ...(config.legalDocuments.enabled && !preparingLegalDocument
+      ? ['legal_document_instance_id']
+      : ['terms_accepted']),
   ];
   for (const f of requiredFields) {
     const v = payload[f];
@@ -280,7 +334,8 @@ export async function validateRequestPayload(payload) {
     }
   }
 
-  if (payload.terms_accepted !== true && payload.terms_accepted !== 'true') {
+  if ((!config.legalDocuments.enabled || preparingLegalDocument)
+      && payload.terms_accepted !== true && payload.terms_accepted !== 'true') {
     return {
       code: 'TERMS_NOT_ACCEPTED',
       message: 'يجب الموافقة على التعهد والإقرار',
@@ -335,7 +390,7 @@ export async function validateRequestPayload(payload) {
   }
 
   try {
-    resolveFamilyFinancingTier(requestedItemAmount, settings.financing_tiers);
+    resolveFinancingTier(requestedItemAmount, settings.financing_tiers, { requireExact: true });
   } catch (error) {
     return {
       code: error.code || 'INVALID_FINANCING_TIER',
@@ -356,6 +411,112 @@ export async function validateRequestPayload(payload) {
   return null;
 }
 
+export async function prepareLoanLegalDeclaration({ memberId, payload }) {
+  const validation = await validateRequestPayload(
+    { ...payload, terms_accepted: true },
+    { preparingLegalDocument: true },
+  );
+  if (validation) {
+    throw Object.assign(new Error(validation.message), {
+      code: validation.code,
+      statusCode: 400,
+      validation,
+    });
+  }
+  const settings = await getLoanSettings();
+  const requestedItemAmount = requestedItemAmountFromPayload(payload);
+  const tier = resolveFinancingTier(
+    requestedItemAmount,
+    settings.financing_tiers,
+    { requireExact: true },
+  );
+  const { rows } = await query(
+    `SELECT id, COALESCE(NULLIF(full_name_ar, ''), NULLIF(full_name, ''), full_name_en) AS applicant_name,
+            national_id, date_of_birth
+       FROM members
+      WHERE id = $1 AND COALESCE(is_active, true) = true`,
+    [memberId],
+  );
+  const member = rows[0];
+  if (!member) {
+    throw Object.assign(new Error('Member not found'), { code: 'MEMBER_NOT_FOUND', statusCode: 404 });
+  }
+  const plannedRequestId = crypto.randomUUID();
+  const created = await createInstanceFromApprovedTemplate({
+    templateKey: 'family_financing_declaration',
+    subjectType: LEGAL_SUBJECT_TYPE.LOAN_REQUEST,
+    subjectId: plannedRequestId,
+    amount: tier.total,
+    currency: 'SAR',
+    amountWordsAr: amountToArabicWords(tier.total),
+    payloadSnapshot: {
+      applicant: {
+        name: applicantNameFromPayload(payload) || member.applicant_name,
+        national_id: String(payload.national_id || member.national_id || ''),
+        date_of_birth: String(payload.date_of_birth || member.date_of_birth || ''),
+      },
+      financing: {
+        employment_type: String(payload.employment_type),
+        monthly_salary: Number(payload.monthly_salary).toFixed(2),
+        monthly_obligations: Number(payload.monthly_obligations).toFixed(2),
+        principal: Number(tier.principal).toFixed(2),
+        fee: Number(tier.fee).toFixed(2),
+        total: Number(tier.total).toFixed(2),
+        policy_version: FAMILY_FINANCING_POLICY_VERSION,
+      },
+    },
+    participants: [{ memberId, role: 'beneficiary', signingOrder: 1 }],
+  });
+  const document = await getMemberDocument(created.instance.id, memberId);
+  return {
+    planned_request_id: plannedRequestId,
+    legal_document: document,
+    created: created.created,
+  };
+}
+
+async function validateCompletedFinancingDeclaration(client, { memberId, instanceId, payload }) {
+  const { rows } = await client.query(
+    `SELECT i.id, i.subject_id, i.template_version, i.document_hash,
+            i.payload_snapshot, i.amount, i.status,
+            a.receipt_number, a.accepted_at
+       FROM legal_document_instances i
+       JOIN legal_document_participants p
+         ON p.instance_id = i.id AND p.member_id = $2 AND p.role = 'beneficiary'
+       JOIN legal_document_acceptances a
+         ON a.participant_id = p.id AND a.instance_id = i.id
+      WHERE i.id = $1
+        AND i.template_key = 'family_financing_declaration'
+        AND i.subject_type = 'loan_request'
+        AND i.status = 'completed'
+      FOR SHARE OF i, p, a`,
+    [instanceId, memberId],
+  );
+  const evidence = rows[0];
+  if (!evidence) {
+    const error = new Error('A completed financing declaration is required');
+    error.code = 'FINANCING_DECLARATION_REQUIRED';
+    error.statusCode = 409;
+    throw error;
+  }
+  const snapshot = evidence.payload_snapshot?.data || evidence.payload_snapshot || {};
+  const applicant = snapshot.applicant || {};
+  const financing = snapshot.financing || {};
+  const matches = String(applicant.national_id || '') === String(payload.national_id || '')
+    && String(applicant.date_of_birth || '').slice(0, 10) === String(payload.date_of_birth || '').slice(0, 10)
+    && String(financing.employment_type || '') === String(payload.employment_type || '')
+    && Number(financing.monthly_salary) === Number(payload.monthly_salary)
+    && Number(financing.monthly_obligations) === Number(payload.monthly_obligations)
+    && Number(financing.principal) === requestedItemAmountFromPayload(payload);
+  if (!matches) {
+    const error = new Error('Financing request data changed after declaration acceptance');
+    error.code = 'FINANCING_DECLARATION_PAYLOAD_MISMATCH';
+    error.statusCode = 409;
+    throw error;
+  }
+  return evidence;
+}
+
 // ─── creation ─────────────────────────────────────────────────────────────────
 
 /**
@@ -364,12 +525,22 @@ export async function validateRequestPayload(payload) {
  *
  * @returns {Promise<Object>} the inserted loan_requests row
  */
-export async function createLoanRequest({ memberId, payload }) {
+export async function createLoanRequest({ memberId, payload, documents = [] }) {
   const settings = await getLoanSettings();
   const client = await getClient();
 
   try {
     await client.query('BEGIN');
+
+    let legalEvidence = null;
+    if (config.legalDocuments.enabled) {
+      legalEvidence = await validateCompletedFinancingDeclaration(client, {
+        memberId,
+        instanceId: payload.legal_document_instance_id,
+        payload,
+      });
+    }
+    const requestId = legalEvidence?.subject_id || crypto.randomUUID();
 
     const seq = await allocateSequence({
       tableName: 'loan_requests',
@@ -391,56 +562,95 @@ export async function createLoanRequest({ memberId, payload }) {
       applicantName = (m.full_name_ar || m.full_name || '').trim();
     }
     const requestedItemAmount = requestedItemAmountFromPayload(payload);
-    const tier = resolveFamilyFinancingTier(requestedItemAmount, settings.financing_tiers);
-    const effectiveMultiplier = Math.round((tier.total / tier.principal) * 10_000) / 10_000;
-    const submittedTermsVersion = String(payload.terms_version || '').trim();
-    const acceptedCurrentTerms = submittedTermsVersion === FAMILY_FINANCING_TERMS_VERSION;
+    const tier = resolveFinancingTier(requestedItemAmount, settings.financing_tiers, { requireExact: true });
+    const feeRate = tier.fee / tier.principal;
 
     const insert = await client.query(
       `INSERT INTO loan_requests (
-         sequence_number, sequence_year, sequence_in_year,
+         id, sequence_number, sequence_year, sequence_in_year,
          member_id,
          applicant_name, national_id, date_of_birth,
          employment_type,
          monthly_salary, monthly_obligations, requested_item_amount, loan_amount,
          admin_fee_rate, item_price_multiplier,
          financing_fee_amount, total_repayment_amount, financing_terms_snapshot,
-         terms_accepted_at,
+         terms_accepted_at, legal_document_instance_id, legal_acceptance_receipt_number,
          status
        ) VALUES (
-         $1, $2, $3,
-         $4,
-         $5, $6, $7,
-         $8,
-         $9, $10, $11, $12,
-         $13, $14,
-         $15, $16, $17,
-         NOW(),
-         $18
+         $1, $2, $3, $4,
+         $5,
+         $6, $7, $8,
+         $9,
+         $10, $11, $12, $13,
+         $14, $15,
+         $16, $17, $18,
+         $19, $20, $21,
+         $22
        )
        RETURNING *`,
       [
-        seq.formatted, seq.year, seq.sequenceInYear,
+        requestId, seq.formatted, seq.year, seq.sequenceInYear,
         memberId,
         applicantName, String(payload.national_id), payload.date_of_birth,
         String(payload.employment_type),
-        Number(payload.monthly_salary), Number(payload.monthly_obligations), requestedItemAmount, tier.total,
-        0, effectiveMultiplier,
-        tier.fee, tier.total, JSON.stringify({
-          policy: 'fixed_family_financing_tiers_v1',
+        Number(payload.monthly_salary), Number(payload.monthly_obligations), requestedItemAmount, tier.principal,
+        feeRate, 1,
+        tier.fee, tier.total, JSON.stringify(legalEvidence ? {
+          policy_version: FAMILY_FINANCING_POLICY_VERSION,
+          legal_document_instance_id: payload.legal_document_instance_id,
+          legal_document_template_version: legalEvidence.template_version,
+          legal_document_hash: legalEvidence.document_hash,
           principal: tier.principal,
           fee: tier.fee,
           total: tier.total,
-          terms_version: acceptedCurrentTerms
-            ? FAMILY_FINANCING_TERMS_VERSION
-            : 'legacy_unversioned',
-          terms_text_ar: acceptedCurrentTerms ? FAMILY_FINANCING_TERMS_AR : null,
-          early_settlement_via_app: acceptedCurrentTerms,
+          default_installment_count: Number(settings.default_installment_count || 10),
+          max_installment_count: Number(settings.max_installment_count || 12),
+        } : {
+          policy_version: FAMILY_FINANCING_POLICY_VERSION,
+          terms_version: FAMILY_FINANCING_TERMS_VERSION,
+          terms_text_ar: FAMILY_FINANCING_TERMS_AR,
+          principal: tier.principal,
+          fee: tier.fee,
+          total: tier.total,
+          default_installment_count: Number(settings.default_installment_count || 10),
+          max_installment_count: Number(settings.max_installment_count || 12),
         }),
+        legalEvidence?.accepted_at || new Date(),
+        legalEvidence ? payload.legal_document_instance_id : null,
+        legalEvidence?.receipt_number || null,
         LOAN_STATUS.SUBMITTED,
       ]
     );
     const created = insert.rows[0];
+
+    const allowedDocumentTypes = new Set([
+      'id_copy',
+      'salary_certificate',
+      'financial_statement',
+    ]);
+    for (const document of documents) {
+      if (!allowedDocumentTypes.has(document.document_type)) {
+        const error = new Error('Unsupported loan document type');
+        error.code = 'INVALID_LOAN_DOCUMENT_TYPE';
+        error.statusCode = 400;
+        throw error;
+      }
+      await client.query(
+        `INSERT INTO loan_request_documents (
+           loan_request_id, document_type, file_path, file_size,
+           file_type, original_name, uploaded_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          created.id,
+          document.document_type,
+          document.file_path,
+          document.file_size,
+          document.file_type,
+          document.original_name,
+          memberId,
+        ],
+      );
+    }
 
     await recordStatusChange({
       tableName: 'loan_request_status_history',
@@ -454,8 +664,8 @@ export async function createLoanRequest({ memberId, payload }) {
     });
 
     await client.query('COMMIT');
-    const notificationDelivery = await dispatchStatusNotification(created, LOAN_STATUS.SUBMITTED);
-    return { ...created, notification_delivery: notificationDelivery };
+    notifyLoanSubmitted(created);
+    return created;
   } catch (err) {
     await client.query('ROLLBACK');
     log.error('[loanService] createLoanRequest rollback', { error: err.message });
@@ -480,6 +690,7 @@ export async function transitionStatus({
   changedById,
   note,
   extraUpdates = {},
+  allowedFrom = null,
 }) {
   const client = await getClient();
   try {
@@ -497,7 +708,10 @@ export async function transitionStatus({
     const fromStatus = current[0].status;
 
     const allowed = ALLOWED_TRANSITIONS[fromStatus] || [];
-    if (!allowed.includes(toStatus)) {
+    // `allowedFrom` lets a caller narrow the state machine further for its
+    // own audience (e.g. the institution may only decide on forwarded requests).
+    const fromPermitted = !Array.isArray(allowedFrom) || allowedFrom.includes(fromStatus);
+    if (!allowed.includes(toStatus) || !fromPermitted) {
       const e = new Error(`Illegal transition ${fromStatus} → ${toStatus}`);
       e.code = 'ILLEGAL_TRANSITION';
       throw e;
@@ -534,9 +748,9 @@ export async function transitionStatus({
     // Push notification to the borrower — AFTER commit so we never notify on
     // a transition that ended up rolling back. dispatchStatusNotification has
     // its own try/catch so failures here never bubble up.
-    const notificationDelivery = await dispatchStatusNotification(updated[0], toStatus);
+    await dispatchStatusNotification(updated[0], toStatus);
 
-    return { ...updated[0], notification_delivery: notificationDelivery };
+    return updated[0];
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -550,6 +764,8 @@ export default {
   getLoanSettings,
   checkLoanEligibility,
   validateRequestPayload,
+  prepareLoanLegalDeclaration,
   createLoanRequest,
   transitionStatus,
+  dispatchStatusNotification,
 };

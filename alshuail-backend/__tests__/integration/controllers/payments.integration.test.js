@@ -7,7 +7,7 @@ import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import request from 'supertest';
 import express from 'express';
 import paymentsRoutes from '../../../src/routes/payments.js';
-import { tokenFactory, testConnection, dbOps, testDb } from '../../helpers/testDatabase.js';
+import { tokenFactory, testConnection, dbOps } from '../../helpers/testDatabase.js';
 
 // Create Express app for testing
 const app = express();
@@ -25,12 +25,7 @@ describe('Payments Controller Integration Tests', () => {
       existingMember = await dbOps.getExistingMember();
 
       // Get an existing payment for tests
-      const { data: payment } = await testDb
-        .from('payments')
-        .select('*')
-        .limit(1)
-        .single();
-      existingPayment = payment;
+      existingPayment = await dbOps.getExistingPayment();
     }
   });
 

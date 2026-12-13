@@ -51,8 +51,6 @@
     "styled-components": "^6.1.19",
     "typescript": "^4.9.5",
     "web-vitals": "^2.1.4",
-    "workbox-sw": "^7.3.0",
-    "workbox-webpack-plugin": "^7.3.0",
     "xlsx-populate": "^1.21.0"
   },
   "scripts": {
@@ -81,15 +79,6 @@
     "pre-deploy": "npm run lint && npm run type-check && npm run test:ci",
     "deploy:staging": "npm run build:staging && npm run health-check",
     "deploy:production": "npm run pre-deploy && npm run build:production",
-    "pwa:build": "npm run build && npx workbox generateSW workbox-config.js",
-    "pwa:serve": "npm run pwa:build && serve -s build -l 3000",
-    "pwa:analyze": "npx pwa-asset-generator public/icon-512x512.png public/ --background '#1e293b' --theme-color '#1e293b' --type png --purpose any maskable --favicon --manifest public/manifest.json",
-    "pwa:icons": "node scripts/generate-icons.js",
-    "pwa:validate": "npx lighthouse http://localhost:3000 --only-categories=pwa --chrome-flags='--headless'",
-    "pwa:audit": "npx pwa-audit-url http://localhost:3000",
-    "sw:update": "npx workbox generateSW workbox-config.js",
-    "offline:test": "npm run build && serve -s build -l 3000 --no-request-logging",
-    "manifest:validate": "npx web-app-manifest-validator public/manifest.json",
     "build:optimized": "webpack --config tools/webpack.optimize.js --mode production",
     "analyze": "webpack-bundle-analyzer build/static/js/*.js"
   },
@@ -120,7 +109,7 @@
     "eslint": "^8.57.0",
     "fs-extra": "^11.3.2",
     "glob": "^11.0.3",
-    "postcss": "8.5.10",
+    "postcss": "8.5.26",
     "serve": "^14.2.1",
     "tailwindcss": "^3.4.17",
     "webpack-bundle-analyzer": "^4.9.1"
@@ -128,10 +117,11 @@
   "overrides": {
     "@tootallnate/once": "2.0.1",
     "nth-check": "2.1.1",
-    "postcss": "8.5.10",
+    "postcss": "8.5.26",
     "serialize-javascript": "7.0.5",
+    "svgo": "4.0.2",
     "underscore": "1.13.8",
     "uuid": "11.1.1",
-    "webpack-dev-server": "5.2.4"
+    "webpack-dev-server": "5.2.6"
   }
 }

@@ -5,6 +5,8 @@
  * available in the detail drawer are role-aware.
  */
 
+import { ReportSummary, ReportPDFButton } from '../../components/Reports/FinancialReport';
+import { programListReport } from '../../utils/programFinancialReports';
 import React,{ useEffect,useMemo,useState } from 'react';
 import {
 fmtAmount,MarriageRequest,
@@ -73,8 +75,10 @@ const MarriageSupportList: React.FC = () => {
     return counts;
   }, [requests]);
 
+  const report = programListReport(requests, 'marriage', [statusFilter ? STATUS_LABELS_AR[statusFilter] : '', yearFilter ? `السنة: ${yearFilter}` : '', search ? `بحث: ${search}` : ''].filter(Boolean).join(' · '));
+
   return (
-    <div style={{ direction: 'rtl', padding: '24px', maxWidth: 1400, margin: '0 auto' }}>
+    <div className="financial-report-page" style={{ direction: 'rtl', padding: '24px', maxWidth: 1400, margin: '0 auto' }}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontSize: '24px', fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>
           طلبات دعم المقبلين على الزواج
@@ -83,6 +87,9 @@ const MarriageSupportList: React.FC = () => {
           إدارة طلبات دعم الزواج — مراجعة، إدخال بيانات الحساب، توقيعات إقرار الدين، اعتماد رئيس الصندوق، وصرف.
         </p>
       </div>
+
+      <div style={{ marginBottom: 18 }}><ReportPDFButton report={report} disabled={loading || Boolean(error)} /></div>
+      {!loading && !error && <ReportSummary metrics={report.metrics} />}
 
       {/* status counts strip */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>

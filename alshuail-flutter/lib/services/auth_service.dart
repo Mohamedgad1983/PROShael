@@ -92,7 +92,7 @@ class AuthService {
   // OTP AUTHENTICATION
   // =====================================================
 
-  /// Send OTP via WhatsApp
+  /// Send OTP via SMS
   /// @param phone - Phone number (05xxxxxxxx or +966xxxxxxxx)
   Future<Map<String, dynamic>> sendOTP(String phone) async {
     try {
@@ -139,7 +139,7 @@ class AuthService {
     }
   }
 
-  /// Resend OTP via WhatsApp
+  /// Resend OTP via SMS
   Future<Map<String, dynamic>> resendOTP(String phone) async {
     try {
       final response = await _api.post('/otp/resend', data: {'phone': phone});
@@ -528,7 +528,7 @@ class AuthService {
     }
   }
 
-  /// Check WhatsApp service status
+  /// Check SMS service status
   Future<Map<String, dynamic>> checkOTPStatus() async {
     try {
       final response = await _api.get('/otp/status');

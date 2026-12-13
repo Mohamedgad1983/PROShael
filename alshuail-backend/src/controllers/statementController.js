@@ -1,6 +1,8 @@
+import { subscriptionSinceAddition } from '../services/newMemberSubscriptionPolicy.js';
 // Optimized Statement Controller using Materialized Views
 import { query } from '../services/database.js';
 import { log } from '../utils/logger.js';
+import { SUBSCRIPTION_POLICY, clampSubscriptionBalance } from '../constants/subscriptionPolicy.js';
 
 // Phone validation
 const validatePhone = (phone) => {
@@ -89,7 +91,7 @@ export const searchByPhone = async (req, res) => {
 
     // Get member by phone
     const { rows: memberRows } = await query(
-      'SELECT id, full_name_ar, full_name, phone, email, membership_number, created_at, current_balance, total_paid FROM members WHERE phone = $1 LIMIT 1',
+      'SELECT id, full_name_ar, full_name, phone, email, membership_number, created_at, current_balance, total_paid, subscription_started_on FROM members WHERE phone = $1 LIMIT 1',
       [phone]
     );
     const _data = memberRows[0];
@@ -123,15 +125,16 @@ export const searchByPhone = async (req, res) => {
     const currentBalance = totalPaid > 0
       ? totalPaid
       : (parseFloat(_data.total_paid) || 0);
-    const targetBalance = 3000;
+    const targetBalance = subscriptionSinceAddition(_data.subscription_started_on)?.total_required ?? 3000;
     const shortfall = Math.max(0, targetBalance - currentBalance);
     const percentageComplete = targetBalance > 0 ? Math.min(100, (currentBalance / targetBalance) * 100) : 0;
 
     let alertLevel;
-    if (currentBalance === 0) alertLevel = 'ZERO_BALANCE';
-    else if (currentBalance < 1000) alertLevel = 'CRITICAL';
-    else if (currentBalance < 3000) alertLevel = 'WARNING';
-    else alertLevel = 'SUFFICIENT';
+    if (currentBalance >= targetBalance) { alertLevel = 'SUFFICIENT'; }
+    else if (currentBalance === 0) { alertLevel = 'ZERO_BALANCE'; }
+    else if (currentBalance < 1000) { alertLevel = 'CRITICAL'; }
+    else if (currentBalance < 3000) { alertLevel = 'WARNING'; }
+    else { alertLevel = 'SUFFICIENT'; }
 
     // Build transaction list from both sources
     const { rows: yearlyPayments } = await query(
@@ -165,7 +168,7 @@ export const searchByPhone = async (req, res) => {
       percentageComplete: Math.round(percentageComplete * 100) / 100,
       alertLevel: alertLevel,
       statusColor: getStatusColor(alertLevel),
-      alertMessage: getAlertMessage(alertLevel, shortfall),
+      alertMessage: getAlertMessage(alertLevel, shortfall, targetBalance),
       recentTransactions: recentTransactions,
       statistics: {
         totalPayments: currentBalance,
@@ -209,7 +212,7 @@ export const searchByName = async (req, res) => {
 
     // Search members directly
     const { rows: members } = await query(
-      `SELECT id, full_name_ar, full_name, phone, membership_number, current_balance, total_paid
+      `SELECT id, full_name_ar, full_name, phone, membership_number, current_balance, total_paid, subscription_started_on
        FROM members
        WHERE full_name ILIKE $1 OR full_name_ar ILIKE $1
        LIMIT 10`,
@@ -236,16 +239,17 @@ export const searchByName = async (req, res) => {
     const balanceMap = {};
     balanceData.forEach(b => { balanceMap[b.member_id] = b; });
 
-    const TARGET = 3000;
     const statements = members.map(member => {
+      const TARGET = subscriptionSinceAddition(member.subscription_started_on)?.total_required ?? 3000;
       const paid = parseFloat(balanceMap[member.id]?.total_paid || 0) || parseFloat(member.current_balance) || parseFloat(member.total_paid) || 0;
       const shortfall = Math.max(0, TARGET - paid);
       const pct = TARGET > 0 ? Math.min(100, (paid / TARGET) * 100) : 0;
       let alertLevel;
-      if (paid === 0) alertLevel = 'ZERO_BALANCE';
-      else if (paid < 1000) alertLevel = 'CRITICAL';
-      else if (paid < 3000) alertLevel = 'WARNING';
-      else alertLevel = 'SUFFICIENT';
+      if (paid >= TARGET) { alertLevel = 'SUFFICIENT'; }
+      else if (paid === 0) { alertLevel = 'ZERO_BALANCE'; }
+      else if (paid < 1000) { alertLevel = 'CRITICAL'; }
+      else if (paid < 3000) { alertLevel = 'WARNING'; }
+      else { alertLevel = 'SUFFICIENT'; }
 
       return {
         memberId: member.membership_number,
@@ -288,7 +292,7 @@ export const searchByMemberId = async (req, res) => {
 
     // Get member directly
     const { rows: memberRows } = await query(
-      'SELECT id, full_name_ar, full_name, phone, email, membership_number, created_at, current_balance, total_paid FROM members WHERE membership_number = $1 LIMIT 1',
+      'SELECT id, full_name_ar, full_name, phone, email, membership_number, created_at, current_balance, total_paid, subscription_started_on FROM members WHERE membership_number = $1 LIMIT 1',
       [memberId]
     );
     const _data = memberRows[0];
@@ -322,15 +326,16 @@ export const searchByMemberId = async (req, res) => {
     const currentBalance = totalPaid > 0
       ? totalPaid
       : (parseFloat(_data.total_paid) || 0);
-    const targetBalance = 3000;
+    const targetBalance = subscriptionSinceAddition(_data.subscription_started_on)?.total_required ?? 3000;
     const shortfall = Math.max(0, targetBalance - currentBalance);
     const percentageComplete = targetBalance > 0 ? Math.min(100, (currentBalance / targetBalance) * 100) : 0;
 
     let alertLevel;
-    if (currentBalance === 0) alertLevel = 'ZERO_BALANCE';
-    else if (currentBalance < 1000) alertLevel = 'CRITICAL';
-    else if (currentBalance < 3000) alertLevel = 'WARNING';
-    else alertLevel = 'SUFFICIENT';
+    if (currentBalance >= targetBalance) { alertLevel = 'SUFFICIENT'; }
+    else if (currentBalance === 0) { alertLevel = 'ZERO_BALANCE'; }
+    else if (currentBalance < 1000) { alertLevel = 'CRITICAL'; }
+    else if (currentBalance < 3000) { alertLevel = 'WARNING'; }
+    else { alertLevel = 'SUFFICIENT'; }
 
     // Build transaction list from both sources
     const { rows: yearlyPayments } = await query(
@@ -364,7 +369,7 @@ export const searchByMemberId = async (req, res) => {
       percentageComplete: Math.round(percentageComplete * 100) / 100,
       alertLevel: alertLevel,
       statusColor: getStatusColor(alertLevel),
-      alertMessage: getAlertMessage(alertLevel, shortfall),
+      alertMessage: getAlertMessage(alertLevel, shortfall, targetBalance),
       recentTransactions: recentTransactions,
       statistics: {
         totalPayments: currentBalance,
@@ -475,7 +480,7 @@ export const generateStatement = async (req, res) => {
       SELECT
         id, full_name_ar, full_name, phone, email, membership_number,
         created_at, balance, current_balance, total_paid, tribal_section,
-        family_branch_id
+        family_branch_id, subscription_started_on
       FROM members
       WHERE membership_number = $1
     `;
@@ -513,13 +518,15 @@ export const generateStatement = async (req, res) => {
       : (parseFloat(memberData.total_paid) || 0);
 
     // Target balance is 3000 SAR (minimum requirement)
-    const targetBalance = 3000;
+    const targetBalance = subscriptionSinceAddition(memberData.subscription_started_on)?.total_required ?? 3000;
     const shortfall = Math.max(0, targetBalance - currentBalance);
     const percentageComplete = targetBalance > 0 ? Math.min(100, (currentBalance / targetBalance) * 100) : 0;
 
     // Determine alert level
     let alertLevel;
-    if (currentBalance === 0) {
+    if (currentBalance >= targetBalance) {
+      alertLevel = 'SUFFICIENT';
+    } else if (currentBalance === 0) {
       alertLevel = 'ZERO_BALANCE';
     } else if (currentBalance < 1000) {
       alertLevel = 'CRITICAL';
@@ -575,7 +582,7 @@ export const generateStatement = async (req, res) => {
       percentageComplete: Math.round(percentageComplete * 100) / 100,
       alertLevel: alertLevel,
       statusColor: getStatusColor(alertLevel),
-      alertMessage: getAlertMessage(alertLevel, shortfall),
+      alertMessage: getAlertMessage(alertLevel, shortfall, targetBalance),
       recentTransactions: recentTransactions,
       statistics: {
         totalPayments: currentBalance,
@@ -601,45 +608,31 @@ export const generateStatement = async (req, res) => {
 // Generate payment history from balance (600 SAR per year)
 function generatePaymentHistoryFromBalance(balance) {
   const payments = [];
-  const currentBalance = parseFloat(balance) || 0;
+  const currentBalance = clampSubscriptionBalance(balance);
 
   if (currentBalance <= 0) {
     return payments;
   }
 
-  // Yearly subscription fee is 600 SAR
-  const yearlyFee = 600;
-  const yearsWithPayment = Math.min(10, Math.floor(currentBalance / yearlyFee));
-
-  // Start from earliest payment year (e.g., 3000 SAR = 5 years from 2021-2025)
-  const currentYear = new Date().getFullYear();
-  const startYear = currentYear - yearsWithPayment + 1;
-
   let remainingBalance = currentBalance;
 
-  for (let i = 0; i < yearsWithPayment && remainingBalance >= yearlyFee; i++) {
-    const paymentYear = startYear + i;
+  for (
+    let paymentYear = SUBSCRIPTION_POLICY.START_YEAR;
+    paymentYear <= SUBSCRIPTION_POLICY.END_YEAR && remainingBalance > 0;
+    paymentYear++
+  ) {
+    const yearlyAmount = Math.min(SUBSCRIPTION_POLICY.ANNUAL_FEE, remainingBalance);
     payments.push({
       type: 'payment',
       year: paymentYear,
-      amount: yearlyFee,
+      amount: yearlyAmount,
       date: `${paymentYear}-06-15`,
-      description: `اشتراك سنة ${paymentYear}`,
+      description: yearlyAmount === SUBSCRIPTION_POLICY.ANNUAL_FEE
+        ? `اشتراك سنة ${paymentYear}`
+        : `دفعة جزئية ${paymentYear}`,
       status: 'paid'
     });
-    remainingBalance -= yearlyFee;
-  }
-
-  // Add partial payment if there's remaining balance after full years
-  if (remainingBalance > 0) {
-    payments.push({
-      type: 'payment',
-      year: currentYear,
-      amount: remainingBalance,
-      date: `${currentYear}-01-01`,
-      description: `دفعة جزئية ${currentYear}`,
-      status: 'paid'
-    });
+    remainingBalance -= yearlyAmount;
   }
 
   // Sort by date descending (most recent first)
@@ -658,7 +651,8 @@ function getStatusColor(level) {
 }
 
 // Helper function for alert messages
-function getAlertMessage(level, shortfall) {
+function getAlertMessage(level, shortfall, targetBalance = 3000) {
+  if (targetBalance !== 3000 && shortfall > 0) { return `المتبقي من اشتراكك منذ تاريخ الإضافة: ${shortfall} ريال.`; }
   switch(level) {
     case 'ZERO_BALANCE':
       return 'تنبيه حرج: لا يوجد رصيد في الحساب. يجب السداد فوراً.';
