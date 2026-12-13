@@ -82,7 +82,12 @@ async function post(path, payload, options) {
         : response.status === 429 || response.status === 408 || response.status >= 500 ? 'unknown'
           : 'failed';
     log.warn('[hrwhats] message not accepted', { httpStatus: response.status, outcome: status });
-    return failure(`HRwhats request failed (HTTP ${response.status})`, status);
+    const result = failure(`HRwhats request failed (HTTP ${response.status})`, status);
+    // 401/403: the key is wrong or revoked; 429: rate limited. The request was
+    // rejected, so nothing was sent and the job can safely go back to the queue.
+    if (response.status === 401 || response.status === 403) { result.providerHalt = 'auth'; }
+    else if (response.status === 429) { result.providerHalt = 'rate_limited'; }
+    return result;
   } catch {
     // Never automatically retry an ambiguous POST; it may already be accepted.
     log.warn('[hrwhats] delivery outcome unknown', { code: 'REQUEST_FAILED' });

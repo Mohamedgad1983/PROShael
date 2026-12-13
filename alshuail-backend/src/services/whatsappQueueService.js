@@ -148,6 +148,20 @@ export async function processWhatsAppBatch(deps = {}) {
         }
         catch { result = { status: 'unknown' }; }
       }
+      if (result.providerHalt) {
+        // The provider rejected the request outright: requeue this job and stop
+        // the batch so the rest of the queue is not burned. A rejected key pauses
+        // sending until an admin re-enables it; a rate limit backs off.
+        await client.query("UPDATE whatsapp_delivery_queue SET status='pending',started_at=NULL,scheduled_at=NOW()+interval '10 minutes' WHERE id=$1", [job.id]);
+        if (result.providerHalt === 'auth') {
+          await client.query('UPDATE whatsapp_delivery_settings SET enabled=false,updated_at=NOW() WHERE id=true');
+          log.error('[whatsapp-queue] provider rejected credentials; sending paused', { code: 'PROVIDER_AUTH' });
+        } else {
+          await client.query("UPDATE whatsapp_delivery_settings SET next_batch_at=NOW()+interval '10 minutes' WHERE id=true");
+          log.warn('[whatsapp-queue] provider rate limit; backing off', { code: 'PROVIDER_RATE_LIMIT' });
+        }
+        break;
+      }
       const status = result.skipped ? 'skipped' : result.success ? 'accepted' : result.status === 'unknown' ? 'unknown' : 'failed';
       await client.query(`UPDATE whatsapp_delivery_queue SET status=$2,provider_message_id=$3,completed_at=NOW() WHERE id=$1`,
         [job.id, status, result.messageId || null]);

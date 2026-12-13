@@ -118,6 +118,31 @@ describe('processWhatsAppBatch with hrwhats', () => {
     expect(client.release).toHaveBeenCalled();
   });
 
+  test('rejected credentials requeue the job, pause sending and stop the batch', async () => {
+    const { client, updates, calls } = fakeClient({
+      jobs: [job({ id: 'j1', phone: '966500000001' }), job({ id: 'j2', phone: '966500000002' })],
+    });
+    mockHrSend.mockResolvedValueOnce({ success: false, status: 'failed', providerHalt: 'auth' });
+    const result = await processWhatsAppBatch({ getClient: () => Promise.resolve(client), sleep: jest.fn() });
+    expect(result).toEqual({ attempted: 1 });
+    expect(mockHrSend).toHaveBeenCalledTimes(1);
+    expect(updates).toEqual([]);
+    expect(calls.some((sql) => sql.includes("SET status='pending',started_at=NULL"))).toBe(true);
+    expect(calls.some((sql) => sql.includes('SET enabled=false'))).toBe(true);
+  });
+
+  test('rate limit requeues the job and backs off without pausing', async () => {
+    const { client, updates, calls } = fakeClient({
+      jobs: [job({ id: 'j1', phone: '966500000001' }), job({ id: 'j2', phone: '966500000002' })],
+    });
+    mockHrSend.mockResolvedValueOnce({ success: false, status: 'unknown', providerHalt: 'rate_limited' });
+    expect(await processWhatsAppBatch({ getClient: () => Promise.resolve(client), sleep: jest.fn() })).toEqual({ attempted: 1 });
+    expect(mockHrSend).toHaveBeenCalledTimes(1);
+    expect(updates).toEqual([]);
+    expect(calls.some((sql) => sql.includes("next_batch_at=NOW()+interval '10 minutes'"))).toBe(true);
+    expect(calls.some((sql) => sql.includes('SET enabled=false'))).toBe(false);
+  });
+
   test('not configured hrwhats claims nothing', async () => {
     mockHrState.mockResolvedValue({ ready: false, code: 'NOT_CONFIGURED', provider: 'hrwhats' });
     const { client, calls } = fakeClient({ jobs: [job({ id: 'j1', phone: '966500000001' })] });

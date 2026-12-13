@@ -391,8 +391,8 @@ export const notifyMembers = async (req, res) => {
         if (channel === 'app' || channel === 'both') {
           try {
             await query(
-              `INSERT INTO notifications (member_id, type, title, message, status, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
+              `INSERT INTO notifications (member_id, type, title, message, status, created_at, metadata)
+               VALUES ($1, $2, $3, $4, $5, $6, '{"whatsapp":"skip"}'::jsonb)`,
               [memberId, type || 'general', title || '\u0625\u0634\u0639\u0627\u0631', message, 'pending', new Date().toISOString()]
             );
           } catch (notifErr) {

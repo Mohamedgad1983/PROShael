@@ -109,6 +109,12 @@ describe('sendTemplateMessage', () => {
     expect(await hrwhats.sendTemplateMessage('966500000001', { name: 'n', parameters: ['a', 'b'] }, { fetchImpl }))
       .toMatchObject({ success: false, status: 'unknown' });
   });
+  test.each([[401, 'auth'], [403, 'auth'], [429, 'rate_limited'], [400, undefined], [500, undefined]])(
+    'HTTP %i sets providerHalt=%s', async (code, halt) => {
+      const fetchImpl = jest.fn().mockResolvedValue(jsonResponse(code, null));
+      const result = await hrwhats.sendTemplateMessage('966500000001', { name: 'n', parameters: ['a', 'b'] }, { fetchImpl });
+      expect(result.providerHalt).toBe(halt);
+    });
   test('network error / timeout is unknown and never retried', async () => {
     const fetchImpl = jest.fn().mockRejectedValue(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
     expect(await hrwhats.sendTemplateMessage('966500000001', { name: 'n', parameters: ['a', 'b'] }, { fetchImpl }))
