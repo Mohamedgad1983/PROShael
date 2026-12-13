@@ -28,7 +28,7 @@
     "env:validate": "node src/scripts/validate-env.js",
     "env:generate": "node src/scripts/validate-env.js --generate-template",
     "env:fix": "node src/scripts/validate-env.js --auto-fix",
-    "prepare": "husky",
+    "prepare": "node scripts/prepare-husky.cjs",
     "type-check": "node --check server.js",
     "build": "echo 'No build step required for Node.js'",
     "health-check": "node healthcheck.js",

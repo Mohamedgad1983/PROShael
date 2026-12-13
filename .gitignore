@@ -147,3 +147,8 @@ tools/create_sms_import.mjs
 # Old local clones and IDE backups
 archive/IOSALSHAIL/
 archive/*_BACKUP/
+
+# Legacy / bloat directories: kept locally, never tracked
+# (files already tracked under archive/ stay tracked until removed explicitly)
+archive/
+builds/
