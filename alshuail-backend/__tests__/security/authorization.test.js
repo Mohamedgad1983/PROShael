@@ -267,14 +267,13 @@ describe('RBAC Authorization Security Tests', () => {
       expect(response.status).toBe(200);
     });
 
-    test('viewer role should only have read access', async () => {
-      // Test that viewers can access dashboard (read)
+    test('viewer role cannot read fund stats or write members', async () => {
+      // Fund-wide dashboard stats are limited to admin roles
       const readResponse = await request(app)
         .get('/api/dashboard/stats')
         .set('Authorization', `Bearer ${viewerToken}`);
 
-      // Viewers should be able to read dashboard stats
-      expect([200, 401]).toContain(readResponse.status);
+      expect([401, 403]).toContain(readResponse.status);
 
       // But cannot create members (write)
       const writeResponse = await request(app)
