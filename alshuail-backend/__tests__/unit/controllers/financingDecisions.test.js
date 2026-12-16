@@ -193,6 +193,8 @@ describe('marriage-support committee validation', () => {
     jest.clearAllMocks();
     mockMarriageTransition.mockImplementation(({ toStatus }) => Promise.resolve({ id: REQUEST_ID, status: toStatus }));
     mockCalculateAndSnapshot.mockResolvedValue({ final_amount: 10000 });
+    // Self-dealing guard lookup: the request belongs to another member.
+    mockQuery.mockResolvedValue({ rows: [] });
   });
 
   test.each([undefined, '', '    ', 'رفض'])('reject requires a reason of at least 5 characters (%p)', async (reason) => {

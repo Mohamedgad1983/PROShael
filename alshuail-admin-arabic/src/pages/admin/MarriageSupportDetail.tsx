@@ -620,6 +620,10 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
       .map(String)
   );
   const isCurrentUser = (id?: string | null) => Boolean(id) && currentUserIds.has(String(id));
+  // The server refuses (SELF_APPROVAL_FORBIDDEN) every handling step on a
+  // request filed by the acting chair's own member; only super_admin may
+  // handle it, so those buttons are hidden here.
+  const handlesOwnRequest = Boolean(request) && userRole !== 'super_admin' && isCurrentUser(request?.member_id);
   const isWitness1 = request && isCurrentUser(request.witness_1_id);
   const isWitness2 = request && isCurrentUser(request.witness_2_id);
   const nextSignerRole = request ? getNextSignerRole(request) : null;
@@ -666,7 +670,15 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
     const buttons: React.ReactNode[] = [];
     const status = request.status;
 
-    if (canCommittee) {
+    if (handlesOwnRequest) {
+      buttons.push(
+        <div key="own" role="note" style={{ color: '#92400E' }}>
+          هذا الطلب مقدم باسمك، ولا يمكنك مراجعته أو اعتماده أو صرفه؛ يتولاه رئيس الصندوق.
+        </div>
+      );
+    }
+
+    if (canCommittee && !handlesOwnRequest) {
       if (status === 'submitted') {
         buttons.push(<button key="sr" onClick={onStartReview} disabled={acting} style={btnPrimary}>بدء المراجعة</button>);
       }
@@ -679,6 +691,9 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
       if (status === 'data_entered' || (status === 'awaiting_signatures' && !request.legal_document_instance_id && request.signatures?.length === 0)) {
         buttons.push(<button key="gp" onClick={onGeneratePdf} disabled={acting} style={btnPrimary}>إعداد إقرار الدين وفتح التوقيع</button>);
       }
+    }
+
+    if (canCommittee) {
       if (canCurrentUserSignAs('committee_chair')) {
         buttons.push(
           <button key="sc" onClick={onSignCommittee} disabled={acting} style={btnPrimary}>
@@ -691,7 +706,7 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
       }
     }
 
-    if (canChairman) {
+    if (canChairman && !handlesOwnRequest) {
       if (status === 'signatures_complete') {
         buttons.push(<button key="ca" onClick={openChairmanApprovalDialog} disabled={acting} style={btnPrimary}>اعتماد رئيس الصندوق</button>);
       }

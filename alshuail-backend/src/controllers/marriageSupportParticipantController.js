@@ -26,6 +26,7 @@ import {
 } from '../services/marriageSupportService.js';
 import { streamMarriageSupportPdf } from '../services/marriageSupportPdf.js';
 import { getStatusHistory } from '../services/statusHistoryService.js';
+import { refuseOwnMarriageRequest } from '../services/marriageSelfDealingGuard.js';
 
 const STAFF_PDF_ROLES = new Set([
   'super_admin',
@@ -328,6 +329,7 @@ export const enterCommitteeDataSecure = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const {
       contributions_sum,
       previous_ananiyat_count_override = null,
@@ -387,6 +389,7 @@ export const generatePdfSecure = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const updated = await generatePdfAndStamp({
       requestId: req.params.id,
       changedById: req.user.id,

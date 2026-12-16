@@ -16,9 +16,10 @@ const mockTransition = jest.fn();
 const mockRecordSignature = jest.fn();
 const mockFinancingEnabled = jest.fn();
 
+const mockGetClient = jest.fn();
 jest.unstable_mockModule('../../../src/services/database.js', () => ({
   query: mockQuery,
-  getClient: jest.fn(),
+  getClient: mockGetClient,
 }));
 jest.unstable_mockModule('../../../src/utils/logger.js', () => ({
   log: { debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() },
@@ -185,6 +186,97 @@ describe('committee identity resolution', () => {
     }, res);
     expect(res.statusCode).toBe(403);
     expect(mockRecordSignature).not.toHaveBeenCalled();
+  });
+});
+
+describe('a chair can never handle his own request', () => {
+  const BENEFICIARY_REQUEST = { id: REQUEST_ID, member_id: CHAIR_MEMBER_ID, status: 'approved_by_chairman' };
+
+  /** The chair's account is linked to the member who filed the request. */
+  function mockOwnRequest({ linkedMemberId = CHAIR_MEMBER_ID, beneficiaryId = CHAIR_MEMBER_ID } = {}) {
+    mockQuery.mockImplementation((sql) => {
+      if (sql.includes('u.member_id')) {return { rows: linkedMemberId ? [{ id: linkedMemberId }] : [] };}
+      if (sql.includes('SELECT member_id FROM marriage_support_requests')) {
+        return { rows: [{ member_id: beneficiaryId }] };
+      }
+      return { rows: [] };
+    });
+  }
+
+  const steps = [
+    ['startCommitteeReview', {}],
+    ['linkInitiative', { initiative_id: '77777777-7777-4777-8777-777777777777' }],
+    ['enterCommitteeData', { contributions_sum: 100 }],
+    ['generatePdf', {}],
+    ['chairmanApprove', {}],
+  ];
+
+  test.each(steps)('%s answers 403 SELF_APPROVAL_FORBIDDEN', async (name, body) => {
+    mockOwnRequest();
+    const res = recorder();
+    await controller[name]({ params: { id: REQUEST_ID }, user: CHAIR_ACCOUNT, body, headers: {} }, res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('SELF_APPROVAL_FORBIDDEN');
+    expect(mockTransition).not.toHaveBeenCalled();
+    // Nothing was written: only the beneficiary and member-link lookups ran.
+    for (const [sql] of mockQuery.mock.calls) {expect(sql).not.toMatch(/^\s*UPDATE/i);}
+  });
+
+  test('disbursement of his own request is refused inside the transaction', async () => {
+    mockFinancingEnabled.mockReturnValue(true);
+    mockOwnRequest();
+    const client = {
+      query: jest.fn((sql) => (sql.includes('FOR UPDATE') ? { rows: [BENEFICIARY_REQUEST] } : { rows: [] })),
+      release: jest.fn(),
+    };
+    mockGetClient.mockResolvedValue(client);
+    const res = recorder();
+    await controller.recordDisbursement({
+      params: { id: REQUEST_ID },
+      user: CHAIR_ACCOUNT,
+      body: { amount: 1000, installment_count: 12, first_due_date: '2027-01-01' },
+    }, res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('SELF_APPROVAL_FORBIDDEN');
+    const statements = client.query.mock.calls.map(([sql]) => sql);
+    expect(statements).toContain('ROLLBACK');
+    expect(statements).not.toContain('COMMIT');
+    expect(statements.some((sql) => /INSERT/i.test(sql))).toBe(false);
+  });
+
+  test('the raw account id matching the beneficiary is also refused', async () => {
+    mockOwnRequest({ linkedMemberId: null, beneficiaryId: CHAIR_ACCOUNT.id });
+    const res = recorder();
+    await controller.chairmanApprove({ params: { id: REQUEST_ID }, user: CHAIR_ACCOUNT, body: {} }, res);
+    expect(res.statusCode).toBe(403);
+  });
+
+  test('the chair still approves a request filed by another member', async () => {
+    mockOwnRequest({ beneficiaryId: '88888888-8888-4888-8888-888888888888' });
+    const res = recorder();
+    await controller.chairmanApprove({ params: { id: REQUEST_ID }, user: CHAIR_ACCOUNT, body: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(mockTransition).toHaveBeenCalled();
+  });
+
+  test('super_admin is unaffected and never runs the beneficiary lookup', async () => {
+    mockOwnRequest({ linkedMemberId: SUPER_ADMIN.id, beneficiaryId: SUPER_ADMIN.id });
+    const res = recorder();
+    await controller.chairmanApprove({ params: { id: REQUEST_ID }, user: SUPER_ADMIN, body: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(mockTransition).toHaveBeenCalledWith(expect.objectContaining({ actorRole: 'super_admin' }));
+    expect(mockQuery.mock.calls.some(([sql]) => sql.includes('SELECT member_id FROM marriage_support_requests'))).toBe(false);
+  });
+
+  test('fails closed when the member link lookup errors', async () => {
+    mockQuery.mockImplementation((sql) => {
+      if (sql.includes('SELECT member_id FROM marriage_support_requests')) {return { rows: [{ member_id: CHAIR_MEMBER_ID }] };}
+      throw new Error('db down');
+    });
+    const res = recorder();
+    await controller.chairmanApprove({ params: { id: REQUEST_ID }, user: CHAIR_ACCOUNT, body: {} }, res);
+    expect(res.statusCode).toBe(500);
+    expect(mockTransition).not.toHaveBeenCalled();
   });
 });
 

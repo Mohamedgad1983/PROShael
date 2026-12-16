@@ -27,6 +27,11 @@ import { getStatusHistory, recordStatusChange } from '../services/statusHistoryS
 import { attachMarriageSignatureState } from '../services/marriageSignatureStateService.js';
 import { resolveActorIdentityIds } from '../services/workflowParticipantService.js';
 import {
+  SELF_APPROVAL_FORBIDDEN_BODY,
+  isOwnMarriageRequest,
+  refuseOwnMarriageRequest,
+} from '../services/marriageSelfDealingGuard.js';
+import {
   FINANCING_PROGRAM,
   createRepaymentPlanInTransaction,
   defaultFirstDueDate,
@@ -224,6 +229,7 @@ export const startCommitteeReview = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     // Assignments store members.id: a staff account is recorded under its
     // explicitly linked member so the later committee signature matches.
     const [chairMemberId] = await actorIdentityIds(req);
@@ -252,6 +258,7 @@ export const linkInitiative = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const initiativeId = req.body?.initiative_id;
     if (!initiativeId) {
       return res.status(400).json({ success: false, code: 'MISSING_INITIATIVE_ID', error: 'معرف المبادرة مطلوب' });
@@ -291,6 +298,7 @@ export const enterCommitteeData = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const {
       contributions_sum = 0,
       previous_ananiyat_count_override = null,
@@ -355,6 +363,7 @@ export const generatePdf = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const updated = await generatePdfAndStamp({
       requestId: req.params.id,
       changedById: req.user.id,
@@ -475,6 +484,7 @@ export const chairmanApprove = async (req, res) => {
     if (!isChairman(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس الصندوق' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const updated = await transitionStatus({
       requestId: req.params.id,
       toStatus: MARRIAGE_STATUS.APPROVED_BY_CHAIRMAN,
@@ -527,6 +537,10 @@ export const recordDisbursement = async (req, res) => {
       return res.status(404).json({ success: false, error: 'الطلب غير موجود' });
     }
     const request = rows[0];
+    if (await isOwnMarriageRequest(req, request)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(SELF_APPROVAL_FORBIDDEN_BODY);
+    }
     if (request.status === MARRIAGE_STATUS.COMPLETED) {
       const existingPlan = await getRepaymentPlanByRequest({
         programType: FINANCING_PROGRAM.MARRIAGE,
