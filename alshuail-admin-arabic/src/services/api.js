@@ -166,7 +166,11 @@ class APIService {
   }
 
   redirectToLogin() {
+    // Clear every session marker the guards read; leaving isLoggedIn/user
+    // behind made the login page bounce straight back into the app.
     localStorage.removeItem('token');
+    localStorage.removeItem('isLoggedIn');
+    localStorage.removeItem('user');
     const currentPath = window.location.pathname;
 
     // Don't redirect if already on a login page (admin or mobile)

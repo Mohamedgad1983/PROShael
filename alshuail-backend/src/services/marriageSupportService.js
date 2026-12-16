@@ -370,12 +370,16 @@ const ACTION_OWNER_NOTIFICATIONS = Object.freeze({
   },
   [MARRIAGE_STATUS.SIGNATURES_COMPLETE]: {
     role: 'super_admin',
+    // The committee chair may also perform the chairman steps.
+    fallbackRoles: ['marriage_committee_chair'],
     action: 'approve_request',
     title: 'طلب دعم زواج بانتظار الاعتماد',
     body: (request) => `اكتملت توقيعات طلب دعم الزواج رقم ${request.sequence_number || request.id} وهو بانتظار اعتماد رئيس الصندوق.`,
   },
   [MARRIAGE_STATUS.APPROVED_BY_CHAIRMAN]: {
     role: 'super_admin',
+    // The committee chair may also perform the chairman steps.
+    fallbackRoles: ['marriage_committee_chair'],
     action: 'disburse_request',
     title: 'طلب دعم زواج جاهز للصرف',
     body: (request) => `تم اعتماد طلب دعم الزواج رقم ${request.sequence_number || request.id} وهو بانتظار تنفيذ الصرف.`,
@@ -1138,7 +1142,22 @@ export async function notifyNextSigner(options) {
  * On the 4th signature, automatically transitions the request to
  * signatures_complete and dispatches the corresponding push notification.
  */
-export async function recordSignature({ requestId, signerRole = null, signerMemberId, signerName, ipAddress, userAgent }) {
+export async function recordSignature({
+  requestId,
+  signerRole = null,
+  signerMemberId,
+  alternateSignerIds = [],
+  signerName,
+  ipAddress,
+  userAgent,
+}) {
+  // Every id here must belong to the SAME authenticated actor (e.g. a staff
+  // users.id plus its explicitly linked members.id). The assignment check
+  // below still requires one of them to equal the member assigned to the
+  // role, so this never lets a user sign another member's slot.
+  const actorIds = [signerMemberId, ...(alternateSignerIds || [])]
+    .filter((id) => id !== undefined && id !== null && id !== '')
+    .filter((id, index, all) => all.findIndex((other) => idsMatch(other, id)) === index);
   const client = await getClient();
   let transactionResult;
   let completedRequest = null;
@@ -1161,12 +1180,21 @@ export async function recordSignature({ requestId, signerRole = null, signerMemb
       );
     }
 
-    const resolvedSignerRole = signerRole || deriveParticipantRole(request, signerMemberId);
+    let resolvedSignerRole = signerRole;
+    if (!resolvedSignerRole) {
+      for (const actorId of actorIds) {
+        resolvedSignerRole = deriveParticipantRole(request, actorId);
+        if (resolvedSignerRole) {break;}
+      }
+    }
     if (!resolvedSignerRole || !SIGNATURE_ORDER.includes(resolvedSignerRole)) {
       throw serviceError('The authenticated user is not a signer on this request', 'PARTICIPANT_FORBIDDEN');
     }
     const assignedMemberId = signerMemberIdForRole(request, resolvedSignerRole);
-    if (!assignedMemberId || !idsMatch(assignedMemberId, signerMemberId)) {
+    const effectiveSignerId = assignedMemberId
+      ? actorIds.find((actorId) => idsMatch(assignedMemberId, actorId))
+      : undefined;
+    if (!effectiveSignerId) {
       throw serviceError('The authenticated user is not assigned to this signer role', 'SIGNER_MISMATCH');
     }
 
@@ -1180,7 +1208,7 @@ export async function recordSignature({ requestId, signerRole = null, signerMemb
     const haveRoles = normalizedSignerRoles(sigs);
     const existingSignature = sigs.find((signature) => signature.signer_role === resolvedSignerRole);
     if (existingSignature) {
-      if (!idsMatch(existingSignature.signer_member_id, signerMemberId)) {
+      if (!idsMatch(existingSignature.signer_member_id, effectiveSignerId)) {
         throw serviceError('This signer role was recorded for a different member', 'SIGNER_MISMATCH');
       }
       const allDone = SIGNATURE_ORDER.every((role) => haveRoles.includes(role));
@@ -1202,7 +1230,7 @@ export async function recordSignature({ requestId, signerRole = null, signerMemb
           recordId: requestId,
           fromStatus: MARRIAGE_STATUS.AWAITING_SIGNATURES,
           toStatus: MARRIAGE_STATUS.SIGNATURES_COMPLETE,
-          changedById: signerMemberId,
+          changedById: effectiveSignerId,
           actorRole: resolvedSignerRole,
           note: 'اكتملت كل التوقيعات',
           client,
@@ -1248,7 +1276,7 @@ export async function recordSignature({ requestId, signerRole = null, signerMemb
         [
           requestId,
           resolvedSignerRole,
-          signerMemberId,
+          effectiveSignerId,
           signerNameForRole(request, resolvedSignerRole) || signerName || '',
           ipAddress || null,
           userAgent || null,
@@ -1276,7 +1304,7 @@ export async function recordSignature({ requestId, signerRole = null, signerMemb
           recordId: requestId,
           fromStatus: MARRIAGE_STATUS.AWAITING_SIGNATURES,
           toStatus: MARRIAGE_STATUS.SIGNATURES_COMPLETE,
-          changedById: signerMemberId,
+          changedById: effectiveSignerId,
           actorRole: resolvedSignerRole,
           note: 'اكتملت كل التوقيعات',
           client,

@@ -12,7 +12,7 @@ import { RoleProvider } from './contexts/RoleContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import './styles/modern-login.css';
 import './styles/theme.css';
-import { AdminRoute, RequireAuth } from './utils/RouteGuard';
+import { AdminRoute, NotForMarriageCommitteeChair, RequireAuth } from './utils/RouteGuard';
 import { showToast } from './utils/toast';
 
 import { logger } from './utils/logger';
@@ -276,7 +276,9 @@ const App: React.FC = () => {
               {/* Initiative Report - Keep separate route for detail page */}
               <Route path="/admin/initiatives/:id/report" element={<AdminRoute><div className="admin-portal admin-standalone"><InitiativeReport /></div></AdminRoute>} />
 
-              <Route path="/admin/tayseer" element={<RequireAuth><div className="admin-portal admin-standalone"><TayseerIntake /></div></RequireAuth>} />
+              {/* Tayseer staff may hold non-admin primary roles, so keep RequireAuth,
+                  but never let the marriage committee chair in. */}
+              <Route path="/admin/tayseer" element={<RequireAuth><NotForMarriageCommitteeChair><div className="admin-portal admin-standalone"><TayseerIntake /></div></NotForMarriageCommitteeChair></RequireAuth>} />
 
               {/* Admin routes - StyledDashboard with sidebar handles all /admin/* routes */}
               {/* This includes: /admin/dashboard, /admin/news, /admin/initiatives, /admin/subscriptions, /admin/diyas, etc. */}

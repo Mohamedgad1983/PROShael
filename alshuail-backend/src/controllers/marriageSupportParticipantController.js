@@ -65,6 +65,11 @@ const CONFLICT_ERROR_CODES = new Set([
   'LEGAL_DOCUMENT_NOT_COMPLETED',
 ]);
 
+/** Member id of the actor (staff accounts resolved by attachActorMemberIdentity). */
+function actorMemberId(req) {
+  return req.actorMemberId || req.user?.id;
+}
+
 function isCommitteeChair(user) {
   return user && (user.role === 'marriage_committee_chair' || user.role === 'super_admin');
 }
@@ -134,7 +139,7 @@ function sendWorkflowError(res, error, logContext) {
 
 export const listMyParticipantRequests = async (req, res) => {
   try {
-    const requests = await listParticipantRequests(req.user.id);
+    const requests = await listParticipantRequests(actorMemberId(req));
     return res.json({
       success: true,
       data: requests.map(signMarriageContractUrl),
@@ -149,7 +154,7 @@ export const getMyParticipantRequest = async (req, res) => {
   try {
     const request = await getParticipantRequest({
       requestId: req.params.id,
-      memberId: req.user.id,
+      memberId: actorMemberId(req),
     });
     if (!request) {
       return res.status(404).json({ success: false, error: 'الطلب غير موجود' });
@@ -160,7 +165,7 @@ export const getMyParticipantRequest = async (req, res) => {
       recordId: request.id,
     });
     const repaymentPlan = request.participant_role === SIGNER_ROLE.BENEFICIARY
-      ? await getOptionalRepaymentPlan(request.id, req.user.id)
+      ? await getOptionalRepaymentPlan(request.id, actorMemberId(req))
       : null;
     return res.json({
       success: true,
@@ -178,10 +183,16 @@ export const getMyParticipantRequest = async (req, res) => {
 
 export const signAsParticipant = async (req, res) => {
   try {
-    // signerRole and signerMemberId are never accepted from req.body.
+    // signerRole and signerMemberId are never accepted from req.body. A staff
+    // account may sign only through its explicitly linked member id.
+    const identityIds = Array.isArray(req.actorIdentityIds) && req.actorIdentityIds.length
+      ? req.actorIdentityIds
+      : [req.user.id];
+    const [signerMemberId, ...alternateSignerIds] = identityIds;
     const result = await recordSignature({
       requestId: req.params.id,
-      signerMemberId: req.user.id,
+      signerMemberId,
+      alternateSignerIds,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
     });
@@ -205,7 +216,7 @@ export const downloadParticipantPdf = async (req, res) => {
       return res.status(404).json({ success: false, error: 'الطلب غير موجود' });
     }
     const request = rows[0];
-    const participantRole = deriveParticipantRole(request, req.user.id);
+    const participantRole = deriveParticipantRole(request, actorMemberId(req));
     if (!participantRole && !STAFF_PDF_ROLES.has(req.user.role)) {
       return res.status(403).json({ success: false, error: 'غير مصرح' });
     }
@@ -213,7 +224,7 @@ export const downloadParticipantPdf = async (req, res) => {
       const { getMemberDocumentPdf } = await import('../services/legalDocumentService.js');
       // The assignment/staff check above authorizes this request's archive.
       // Return the actual acceptance ledger and its final immutable PDF.
-      const pdf = await getMemberDocumentPdf(request.legal_document_instance_id, participantRole ? req.user.id : request.member_id);
+      const pdf = await getMemberDocumentPdf(request.legal_document_instance_id, participantRole ? actorMemberId(req) : request.member_id);
       if (!pdf) { return res.status(404).json({ success: false, error: 'الوثيقة غير موجودة' }); }
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Cache-Control', 'private, no-store');
@@ -257,7 +268,7 @@ export const downloadParticipantContract = async (req, res) => {
     }
 
     const request = rows[0];
-    const participantRole = deriveParticipantRole(request, req.user.id);
+    const participantRole = deriveParticipantRole(request, actorMemberId(req));
     if (!participantRole && !STAFF_PDF_ROLES.has(req.user.role)) {
       return res.status(403).json({ success: false, error: 'غير مصرح' });
     }

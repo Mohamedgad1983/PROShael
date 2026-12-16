@@ -23,3 +23,35 @@ export async function resolveWorkflowMemberId(client, accountOrMemberId) {
   }
   return rows[0].id;
 }
+
+/**
+ * Map an authenticated actor to the member row that represents him in a
+ * workflow assignment.
+ *
+ * Member tokens already carry members.id. Staff accounts (users table, e.g. a
+ * marriage_committee_chair account) carry users.id, while request assignments
+ * (committee_chair_id, witness_*_id) store members.id. The staff account is
+ * resolved only through its explicit users.member_id / members.user_id link
+ * (see resolveWorkflowMemberId). When no unique active link exists the raw id
+ * is returned unchanged, so callers keep their existing strict comparison and
+ * an unlinked account can never borrow another member's assignment.
+ */
+export async function resolveActorMemberId(user, { query: run } = {}) {
+  const actorId = user?.id;
+  if (!actorId || user.role === 'member') {return actorId;}
+  const runner = run || (await import('./database.js')).query;
+  try {
+    return await resolveWorkflowMemberId({ query: runner }, actorId);
+  } catch (error) {
+    if (error?.code === 'MARRIAGE_CHAIR_MEMBER_REQUIRED') {return actorId;}
+    throw error;
+  }
+}
+
+/** All ids that identify the authenticated actor: linked member id first, then the raw account id. */
+export async function resolveActorIdentityIds(user, deps = {}) {
+  const actorId = user?.id;
+  if (!actorId) {return [];}
+  const memberId = await resolveActorMemberId(user, deps);
+  return [...new Set([memberId, actorId].filter(Boolean).map(String))];
+}

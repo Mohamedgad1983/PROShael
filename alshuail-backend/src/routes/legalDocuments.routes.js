@@ -10,10 +10,14 @@ import {
   verifyAndAcceptLegalDocument,
 } from '../controllers/legalDocumentController.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { attachActorMemberIdentity } from '../middleware/actorMemberIdentity.js';
 
 const router = express.Router();
 
 router.use(authenticateToken);
+// Legal-document participants are members. A staff account (users table) acts
+// here as its explicitly linked member; unlinked accounts are unchanged.
+router.use(attachActorMemberIdentity({ replaceUserId: true }));
 
 router.get('/me', listMyLegalDocuments);
 router.get('/subject/:type/:subjectId', async (req, res) => {

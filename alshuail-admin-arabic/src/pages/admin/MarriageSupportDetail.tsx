@@ -612,11 +612,18 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
   // ─── action panel decisions ──────────────────────────────────────────────
   const canCommittee = isCommitteeRole(userRole);
   const canChairman = isChairmanRole(userRole);
-  const isWitness1 = request && userId && String(request.witness_1_id) === String(userId);
-  const isWitness2 = request && userId && String(request.witness_2_id) === String(userId);
+  // A staff account signs through its linked member row; the server returns
+  // those ids so assignments (stored as member ids) still match this user.
+  const currentUserIds = new Set(
+    [userId, ...(request?.current_user_member_ids || [])]
+      .filter((id): id is string => Boolean(id))
+      .map(String)
+  );
+  const isCurrentUser = (id?: string | null) => Boolean(id) && currentUserIds.has(String(id));
+  const isWitness1 = request && isCurrentUser(request.witness_1_id);
+  const isWitness2 = request && isCurrentUser(request.witness_2_id);
   const nextSignerRole = request ? getNextSignerRole(request) : null;
-  const assignedCommitteeChairName = request?.committee_chair_id && userId &&
-    String(request.committee_chair_id) === String(userId)
+  const assignedCommitteeChairName = request?.committee_chair_id && isCurrentUser(request.committee_chair_id)
     ? user.full_name_ar
     : undefined;
   const nextSignerName = request && nextSignerRole
@@ -635,7 +642,7 @@ const MarriageSupportDetail: React.FC<Props> = ({ requestId, onClose, onChange }
     if (role === 'witness_2') return Boolean(isWitness2);
     if (role === 'committee_chair') {
       if (!canCommittee) return false;
-      return !request.committee_chair_id || String(request.committee_chair_id) === String(userId);
+      return !request.committee_chair_id || isCurrentUser(request.committee_chair_id);
     }
     return false;
   };

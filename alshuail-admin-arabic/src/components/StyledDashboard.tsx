@@ -644,11 +644,31 @@ interface StyledDashboardProps {
   onLogout: () => void;
 }
 
+export const MARRIAGE_COMMITTEE_ROLE = 'marriage_committee_chair';
+export const MARRIAGE_SUPPORT_SECTION = 'marriage-support';
+
+/** Role of the signed-in admin-web user (from the stored login payload). */
+export const readStoredUserRole = (): string | undefined => {
+  try {
+    const raw = localStorage.getItem('user');
+    return raw ? (JSON.parse(raw)?.role as string | undefined) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
   const navigate = useNavigate();
 
+  // The marriage committee chair may only use the marriage-support module:
+  // one sidebar item, no other sections, and no fund-wide dashboard stats.
+  const isMarriageCommitteeChair = readStoredUserRole() === MARRIAGE_COMMITTEE_ROLE;
+
   // Initialize activeSection from URL path
   const getInitialSection = () => {
+    if (isMarriageCommitteeChair) {
+      return MARRIAGE_SUPPORT_SECTION;
+    }
     const path = window.location.pathname;
     if (path.startsWith('/admin/')) {
       const section = path.replace('/admin/', '');
@@ -675,7 +695,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
     data: dashboardData,
     loading: dashboardLoading,
     error: dashboardError,
-  } = useDashboardData();
+  } = useDashboardData({ enabled: !isMarriageCommitteeChair });
 
   const formatNumber = (value?: number | null) => {
     if (typeof value === 'number' && !Number.isNaN(value)) {
@@ -758,6 +778,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
   const handleSectionChange = (sectionId: string) => {
     if (sectionId === activeSection) return;
+    if (isMarriageCommitteeChair && sectionId !== MARRIAGE_SUPPORT_SECTION) return;
 
     setIsLoading(true);
 
@@ -879,7 +900,12 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
     { id: 'reports', label: 'التقارير', icon: DocumentTextIcon },
   ];
 
-  const menuItems = [...managementItems, ...financialItems];
+  const visibleManagementItems = isMarriageCommitteeChair ? [] : managementItems;
+  const visibleFinancialItems = isMarriageCommitteeChair
+    ? financialItems.filter((item) => item.id === MARRIAGE_SUPPORT_SECTION)
+    : financialItems;
+
+  const menuItems = [...visibleManagementItems, ...visibleFinancialItems];
 
   // Reusable menu item renderer for both desktop and mobile sidebars
   const renderMenuItems = (items: typeof menuItems) => items.map((item) => {
@@ -1508,19 +1534,23 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
           </div>
 
           {/* === القسم الإداري - Management Section === */}
-          <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
-            إدارية
-          </div>
-          {renderMenuItems(managementItems)}
+          {visibleManagementItems.length > 0 && (
+            <>
+              <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
+                إدارية
+              </div>
+              {renderMenuItems(visibleManagementItems)}
 
-          {/* === فاصل بين الأقسام - Section Divider === */}
-          <div style={{ margin: '8px 20px', borderTop: '1px solid rgba(255,255,255,0.15)' }} />
+              {/* === فاصل بين الأقسام - Section Divider === */}
+              <div style={{ margin: '8px 20px', borderTop: '1px solid rgba(255,255,255,0.15)' }} />
+            </>
+          )}
 
           {/* === القسم المالي - Financial Section === */}
           <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
             مالية
           </div>
-          {renderMenuItems(financialItems)}
+          {renderMenuItems(visibleFinancialItems)}
         </div>
 
         {/* === الشريط الجانبي للموبايل - Mobile Sidebar === */}
@@ -1587,19 +1617,23 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
           </div>
 
           {/* === القسم الإداري - Management Section === */}
-          <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
-            إدارية
-          </div>
-          {renderMenuItems(managementItems)}
+          {visibleManagementItems.length > 0 && (
+            <>
+              <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
+                إدارية
+              </div>
+              {renderMenuItems(visibleManagementItems)}
 
-          {/* === فاصل بين الأقسام - Section Divider === */}
-          <div style={{ margin: '8px 20px', borderTop: '1px solid rgba(255,255,255,0.15)' }} />
+              {/* === فاصل بين الأقسام - Section Divider === */}
+              <div style={{ margin: '8px 20px', borderTop: '1px solid rgba(255,255,255,0.15)' }} />
+            </>
+          )}
 
           {/* === القسم المالي - Financial Section === */}
           <div style={{ fontSize: '15px', color: 'rgba(255,255,255,0.7)', padding: '12px 20px 6px', fontWeight: 700, letterSpacing: '0.5px' }}>
             مالية
           </div>
-          {renderMenuItems(financialItems)}
+          {renderMenuItems(visibleFinancialItems)}
         </div>
 
         {/* Main Content */}

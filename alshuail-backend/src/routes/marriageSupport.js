@@ -11,6 +11,7 @@ import express from 'express';
 import multer from 'multer';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
+import { attachActorMemberIdentity } from '../middleware/actorMemberIdentity.js';
 import {
   getEligibility,
   create,
@@ -19,6 +20,7 @@ import {
 import {
   listRequests,
   getRequest,
+  searchCandidates,
   startCommitteeReview,
   linkInitiative,
   signCommittee,
@@ -59,8 +61,11 @@ const MEMBER_ROLES = ['member', 'super_admin', 'admin', 'financial_manager', 'ma
 memberRouter.get('/eligibility-check', authenticateToken, requireRole(MEMBER_ROLES), getEligibility);
 // Participant access is authorized against the request assignment itself so
 // selected witnesses are not blocked by their primary JWT role.
-memberRouter.get('/me',                authenticateToken, listMyParticipantRequests);
-memberRouter.get('/me/:id',            authenticateToken, getMyParticipantRequest);
+// Staff accounts (users table) are mapped to their explicitly linked member
+// row so assignments stored as members.id still match.
+const actorIdentity = attachActorMemberIdentity();
+memberRouter.get('/me',                authenticateToken, actorIdentity, listMyParticipantRequests);
+memberRouter.get('/me/:id',            authenticateToken, actorIdentity, getMyParticipantRequest);
 
 memberRouter.post('/',
   authenticateToken,
@@ -69,9 +74,9 @@ memberRouter.post('/',
   create
 );
 
-memberRouter.post('/me/:id/sign',   authenticateToken, signAsParticipant);
-memberRouter.get('/:id/contract',   authenticateToken, downloadParticipantContract);
-memberRouter.get('/:id/pdf',        authenticateToken, downloadParticipantPdf);
+memberRouter.post('/me/:id/sign',   authenticateToken, actorIdentity, signAsParticipant);
+memberRouter.get('/:id/contract',   authenticateToken, actorIdentity, downloadParticipantContract);
+memberRouter.get('/:id/pdf',        authenticateToken, actorIdentity, downloadParticipantPdf);
 memberRouter.delete('/me/:id',      authenticateToken, requireRole(MEMBER_ROLES), cancelMy);
 
 // =============================================================================
@@ -79,23 +84,28 @@ memberRouter.delete('/me/:id',      authenticateToken, requireRole(MEMBER_ROLES)
 // =============================================================================
 export const adminRouter = express.Router();
 
-const COMMITTEE_ROLES = ['marriage_committee_chair', 'super_admin'];
-const CHAIRMAN_ROLES = ['super_admin'];
-const VIEWERS = ['marriage_committee_chair', 'super_admin', 'admin', 'financial_manager'];
-const SIGN_WITNESS_ROLES = ['committee_witness', 'super_admin'];
+export const COMMITTEE_ROLES = ['marriage_committee_chair', 'super_admin'];
+// Fund-owner decision: the marriage committee chair also performs the final
+// chairman approval and the disbursement. super_admin keeps both as before.
+export const CHAIRMAN_ROLES = ['super_admin', 'marriage_committee_chair'];
+export const VIEWERS = ['marriage_committee_chair', 'super_admin', 'admin', 'financial_manager'];
+export const SIGN_WITNESS_ROLES = ['committee_witness', 'super_admin'];
+const adminActorIdentity = attachActorMemberIdentity();
 
 adminRouter.get('/',     authenticateToken, requireRole(VIEWERS), listRequests);
+// Narrow witness / committee-signer picker (registered before '/:id').
+adminRouter.get('/candidates', authenticateToken, requireRole(COMMITTEE_ROLES), searchCandidates);
 adminRouter.get('/:id',  authenticateToken, requireRole(VIEWERS), getRequest);
 
 // committee-chair workflow
-adminRouter.post('/:id/start-review',  authenticateToken, requireRole(COMMITTEE_ROLES), startCommitteeReview);
+adminRouter.post('/:id/start-review',  authenticateToken, requireRole(COMMITTEE_ROLES), adminActorIdentity, startCommitteeReview);
 adminRouter.post('/:id/link-initiative', authenticateToken, requireRole(COMMITTEE_ROLES), linkInitiative);
 adminRouter.post('/:id/enter-data',    authenticateToken, requireRole(COMMITTEE_ROLES), enterCommitteeDataSecure);
 adminRouter.post('/:id/generate-pdf',  authenticateToken, requireRole(COMMITTEE_ROLES), generatePdfSecure);
-adminRouter.post('/:id/sign-committee', authenticateToken, requireRole(COMMITTEE_ROLES), signCommittee);
-adminRouter.post('/:id/sign-witness',   authenticateToken, requireRole(SIGN_WITNESS_ROLES), signWitness);
+adminRouter.post('/:id/sign-committee', authenticateToken, requireRole(COMMITTEE_ROLES), adminActorIdentity, signCommittee);
+adminRouter.post('/:id/sign-witness',   authenticateToken, requireRole(SIGN_WITNESS_ROLES), adminActorIdentity, signWitness);
 adminRouter.post('/:id/remind-next-signer', authenticateToken, requireRole(COMMITTEE_ROLES), remindNextSigner);
-adminRouter.post('/:id/reject',        authenticateToken, requireRole([...COMMITTEE_ROLES, ...CHAIRMAN_ROLES]), reject);
+adminRouter.post('/:id/reject',        authenticateToken, requireRole([...new Set([...COMMITTEE_ROLES, ...CHAIRMAN_ROLES])]), reject);
 
 // chairman workflow
 adminRouter.post('/:id/chairman-approve', authenticateToken, requireRole(CHAIRMAN_ROLES), chairmanApprove);
