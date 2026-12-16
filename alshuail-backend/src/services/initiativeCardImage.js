@@ -62,7 +62,7 @@ export function verifyInitiativeCardFile(file, secret) {
 export const formatCardAmount = (value) => {
   const amount = Number(value);
   return Number.isFinite(amount)
-    ? new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 2 }).format(amount)
+    ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)
     : '—';
 };
 

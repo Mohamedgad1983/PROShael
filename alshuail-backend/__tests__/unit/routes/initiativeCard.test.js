@@ -7,13 +7,24 @@ jest.unstable_mockModule('../../../src/utils/logger.js', () => ({ log: { info: j
 
 const { createInitiativeCardRouter } = await import('../../../src/routes/initiativeCard.js');
 const {
-  buildInitiativeCardUrl, signInitiativeCard, verifyInitiativeCardFile, renderInitiativeCard, CARD_WIDTH, CARD_HEIGHT,
+  buildInitiativeCardUrl, signInitiativeCard, verifyInitiativeCardFile, renderInitiativeCard, formatCardAmount, CARD_WIDTH, CARD_HEIGHT,
 } = await import('../../../src/services/initiativeCardImage.js');
 
 const INITIATIVE = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const pathFor = (id) => new URL(buildInitiativeCardUrl(id)).pathname;
+
+describe('formatCardAmount', () => {
+  test('uses English digits with thousands separators', () => {
+    expect(formatCardAmount(12500)).toBe('12,500');
+    expect(formatCardAmount('3000.50')).toBe('3,000.5');
+    expect(formatCardAmount(0)).toBe('0');
+  });
+  test('shows a dash for a missing amount', () => {
+    expect(formatCardAmount('abc')).toBe('—');
+  });
+});
 
 describe('signature helpers', () => {
   test('url shape and verification', () => {
