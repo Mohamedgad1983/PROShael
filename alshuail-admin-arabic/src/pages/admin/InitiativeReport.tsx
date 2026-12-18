@@ -11,9 +11,10 @@
 
 import axios from 'axios';
 import { AlertTriangle,CheckCircle2,Loader2,XCircle } from 'lucide-react';
-import React,{ useCallback,useEffect,useState } from 'react';
+import React,{ useCallback,useEffect,useMemo,useState } from 'react';
 import { useNavigate,useParams } from 'react-router-dom';
 
+import ManualContributionDialog, { ManualContributionMember } from '../../components/Initiatives/ManualContributionDialog';
 import {
     initiativeDonationReviewService,
     validateDonationRejectionReason
@@ -52,6 +53,7 @@ interface Donation {
     rejected_by_id?: string | null;
     rejected_at?: string | null;
     review_state?: 'approved' | 'rejected' | 'pending' | 'inconsistent';
+    entry_source?: 'gateway' | 'staff_entry' | 'member_transfer';
     donor: {
         id: number | string;
         full_name?: string;
@@ -173,6 +175,12 @@ const donationStatus = (donation: Donation) => {
 const donationDate = (donation: Donation) => reportDate(
     donation.original_payment_date !== undefined ? donation.original_payment_date : donation.payment_date
 );
+const entrySourceLabels: Record<string, string> = {
+    gateway: 'دفع عبر التطبيق',
+    staff_entry: 'إدخال يدوي من الإدارة',
+    member_transfer: 'حوالة رفعها العضو'
+};
+const entrySourceLabel = (donation: Donation) => entrySourceLabels[donation.entry_source || ''] || '—';
 const reviewLabels: Record<string, string> = { approved: 'معتمدة', pending: 'قيد المراجعة', rejected: 'مرفوضة', inconsistent: 'تحتاج إلى مراجعة' };
 
 const actionErrorMessage = (error: unknown) => {
@@ -202,6 +210,7 @@ const InitiativeReport = () => {
     const [reviewingDonationId, setReviewingDonationId] = useState<string | number | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+    const [manualDialogOpen, setManualDialogOpen] = useState(false);
 
     const API_URL = API_BASE_URL;
     const canReviewDonations = DONATION_REVIEW_ROLES.has(storedAdminRole());
@@ -243,6 +252,29 @@ const InitiativeReport = () => {
         fetchInitiativeReport();
         fetchNonContributors();
     }, [fetchInitiativeReport, fetchNonContributors]);
+
+    // Everyone who can be credited: active members who have not contributed
+    // yet, plus existing contributors (a member may transfer more than once).
+    const manualContributionMembers = useMemo(() => {
+        const byId = new Map<string, ManualContributionMember>();
+        for (const member of nonContributors) {
+            byId.set(String(member.id), { ...member, id: String(member.id) });
+        }
+        for (const donation of donations) {
+            if (donation.donor?.id && !byId.has(String(donation.donor.id))) {
+                byId.set(String(donation.donor.id), { ...donation.donor, id: String(donation.donor.id) });
+            }
+        }
+        return Array.from(byId.values());
+    }, [donations, nonContributors]);
+
+    const handleManualContributionSaved = async (message: string) => {
+        setManualDialogOpen(false);
+        setActionError(null);
+        setActionSuccess(message);
+        setActiveTab('contributors');
+        await Promise.all([fetchInitiativeReport(), fetchNonContributors()]);
+    };
 
     const openReviewDialog = (action: ReviewDialog['action'], donation: Donation) => {
         setReviewDialog({ action, donation });
@@ -327,6 +359,7 @@ const InitiativeReport = () => {
                 'الاسم': d.donor.full_name || d.donor.full_name_en || '',
                 'المبلغ': d.amount,
                 'طريقة الدفع': paymentMethodLabel(d.payment_method),
+                'مصدر التسجيل': entrySourceLabel(d),
                 'تاريخ الدفع (هجري)': donationDate(d),
                 'معتمد': donationStatus(d) === 'approved' ? 'نعم' : 'لا'
             }))
@@ -357,6 +390,7 @@ const InitiativeReport = () => {
                 'الاسم': d.donor.full_name || d.donor.full_name_en || '',
                 'المبلغ': d.amount,
                 'طريقة الدفع': paymentMethodLabel(d.payment_method),
+                'مصدر التسجيل': entrySourceLabel(d),
                 'تاريخ الدفع (هجري)': donationDate(d),
                 'معتمد': donationStatus(d) === 'approved' ? 'نعم' : 'لا'
             }))
@@ -369,7 +403,7 @@ const InitiativeReport = () => {
 
         // Set column widths for better readability
         const columnWidths = activeTab === 'contributors'
-            ? [{ wch: 12 }, { wch: 25 }, { wch: 12 }, { wch: 15 }, { wch: 15 }, { wch: 10 }]
+            ? [{ wch: 12 }, { wch: 25 }, { wch: 12 }, { wch: 15 }, { wch: 22 }, { wch: 15 }, { wch: 10 }]
             : [{ wch: 12 }, { wch: 25 }, { wch: 15 }, { wch: 25 }];
         const sheetName = activeTab === 'contributors' ? 'المساهمون' : 'غير المساهمين';
 
@@ -494,6 +528,16 @@ const InitiativeReport = () => {
                     <h1 className="text-3xl font-bold text-gray-800">{initiative.title_ar || 'تقرير المبادرة'}</h1>
                 </div>
                 <div className="flex flex-wrap gap-3">
+                    {canReviewDonations && ['active', 'completed'].includes(initiative.status) && (
+                        <button
+                            type="button"
+                            onClick={() => { setActionSuccess(null); setManualDialogOpen(true); }}
+                            className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 font-bold text-white transition-all hover:bg-emerald-700 hover:shadow-lg"
+                        >
+                            <span aria-hidden="true">＋</span>
+                            <span>إضافة مساهمة يدوية</span>
+                        </button>
+                    )}
                     <button
                         onClick={handleExportCSV}
                         className="report-export-secondary px-5 py-3 rounded-lg flex items-center gap-2 transition-all hover:shadow-lg"
@@ -586,6 +630,7 @@ const InitiativeReport = () => {
                                             <th className="px-4 py-3 text-right">الاسم</th>
                                             <th className="px-4 py-3 text-right">المبلغ</th>
                                             <th className="px-4 py-3 text-right">طريقة الدفع</th>
+                                            <th className="px-4 py-3 text-right">مصدر التسجيل</th>
                                             <th className="px-4 py-3 text-right">تاريخ الدفع (هجري)</th>
                                             <th className="px-4 py-3 text-center">الإيصال</th>
                                             <th className="px-4 py-3 text-center">الحالة</th>
@@ -611,6 +656,15 @@ const InitiativeReport = () => {
                                                     </span>
                                                 </td>
                                                 <td className="px-4 py-3">{paymentMethodLabel(donation.payment_method)}</td>
+                                                <td className="px-4 py-3">
+                                                    <span className={`inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${
+                                                        donation.entry_source === 'staff_entry'
+                                                            ? 'bg-amber-100 text-amber-900'
+                                                            : 'bg-slate-100 text-slate-700'
+                                                    }`}>
+                                                        {entrySourceLabel(donation)}
+                                                    </span>
+                                                </td>
                                                 <td className="px-4 py-3">
                                                     {donationDate(donation)}
                                                 </td>
@@ -788,6 +842,15 @@ const InitiativeReport = () => {
                 )}
             </div>
 
+            {manualDialogOpen && id && (
+                <ManualContributionDialog
+                    initiativeId={id}
+                    initiativeTitle={initiative.title_ar || initiative.title_en || 'المبادرة'}
+                    members={manualContributionMembers}
+                    onClose={() => setManualDialogOpen(false)}
+                    onSaved={handleManualContributionSaved}
+                />
+            )}
             {reviewDialog && (
                 <div
                     className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
