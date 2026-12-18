@@ -68,9 +68,10 @@ const requestFixture = (status: MarriageRequest['status']): MarriageRequest => (
 
 const renderDetail = async (
   status: MarriageRequest['status'] = 'under_committee_review',
-  role = 'marriage_committee_chair'
+  role = 'marriage_committee_chair',
+  overrides: Partial<MarriageRequest> = {}
 ) => {
-  const request = requestFixture(status);
+  const request = { ...requestFixture(status), ...overrides };
   localStorage.setItem('user_data', JSON.stringify({ id: 'admin-id', role, full_name_ar: 'المسؤول' }));
   mockedService.getOne.mockResolvedValue(request);
   mockedService.listInitiativeOptions.mockResolvedValue(initiativeOptions);
@@ -202,5 +203,29 @@ describe('MarriageSupportDetail contained action forms', () => {
 
     resolveApproval?.(requestFixture('approved_by_chairman'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'اعتماد رئيس الصندوق' })).not.toBeInTheDocument());
+  });
+
+  test('a chair viewing a request filed by his own member gets no handling buttons', async () => {
+    await renderDetail('signatures_complete', 'marriage_committee_chair', {
+      current_user_member_ids: ['member-id', 'admin-id'],
+    });
+
+    expect(screen.getByRole('note')).toHaveTextContent('هذا الطلب مقدم باسمك');
+    expect(screen.queryByRole('button', { name: 'اعتماد رئيس الصندوق' })).not.toBeInTheDocument();
+  });
+
+  test('a chair gets the review button for another member', async () => {
+    await renderDetail('submitted', 'marriage_committee_chair', {
+      current_user_member_ids: ['chair-member-id', 'admin-id'],
+    });
+    expect(screen.getByRole('button', { name: 'بدء المراجعة' })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  test('super_admin keeps the approval button even when linked to the beneficiary', async () => {
+    await renderDetail('signatures_complete', 'super_admin', {
+      current_user_member_ids: ['member-id', 'admin-id'],
+    });
+    expect(screen.getByRole('button', { name: 'اعتماد رئيس الصندوق' })).toBeInTheDocument();
   });
 });

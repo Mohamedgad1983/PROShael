@@ -2,7 +2,7 @@
 // This ensures members cannot access admin pages and vice versa
 
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { logger } from './logger';
 
@@ -10,18 +10,30 @@ const STANDARD_ADMIN_ROLES = ['admin', 'super_admin', 'moderator', 'financial_ma
 const MARRIAGE_COMMITTEE_ROLE = 'marriage_committee_chair';
 const MARRIAGE_SUPPORT_ADMIN_PATH = '/admin/marriage-support';
 
-const isMarriageSupportAdminPath = () =>
-  window.location.pathname === MARRIAGE_SUPPORT_ADMIN_PATH ||
-  window.location.pathname.startsWith(`${MARRIAGE_SUPPORT_ADMIN_PATH}/`);
+export const isMarriageSupportAdminPath = (pathname = '') =>
+  pathname === MARRIAGE_SUPPORT_ADMIN_PATH ||
+  pathname.startsWith(`${MARRIAGE_SUPPORT_ADMIN_PATH}/`);
+
+const readStoredUser = () => {
+  try {
+    const userStr = localStorage.getItem('user');
+    return userStr ? JSON.parse(userStr) : null;
+  } catch (error) {
+    logger.error('Failed to parse user data:', { error });
+    return null;
+  }
+};
 
 /**
  * AdminRoute - Protects admin-only routes
  * Redirects members to mobile dashboard
  */
 export const AdminRoute = ({ children }) => {
-  // Get user from localStorage
-  const userStr = localStorage.getItem('user');
-  const user = userStr ? JSON.parse(userStr) : null;
+  // useLocation re-renders this guard on every in-app navigation, so the
+  // marriage committee chair is re-checked on each route change (reading
+  // window.location once only covered the first render).
+  const location = useLocation();
+  const user = readStoredUser();
 
   // Check if user exists and has authentication
   if (!user || !localStorage.getItem('token')) {
@@ -32,7 +44,7 @@ export const AdminRoute = ({ children }) => {
   const isStandardAdmin = STANDARD_ADMIN_ROLES.includes(user.role);
   const isMarriageCommitteeChair = user.role === MARRIAGE_COMMITTEE_ROLE;
 
-  if (isMarriageCommitteeChair && !isMarriageSupportAdminPath()) {
+  if (isMarriageCommitteeChair && !isMarriageSupportAdminPath(location.pathname)) {
     logger.warn('Marriage committee chair attempted to access another admin module');
     return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
   }
@@ -44,6 +56,21 @@ export const AdminRoute = ({ children }) => {
   }
 
   // User is admin, allow access
+  return children;
+};
+
+/**
+ * NotForMarriageCommitteeChair - keeps the marriage committee chair inside
+ * /admin/marriage-support on routes that are not wrapped by AdminRoute
+ * (e.g. staff tools whose users may hold non-admin primary roles).
+ */
+export const NotForMarriageCommitteeChair = ({ children }) => {
+  useLocation();
+  const user = readStoredUser();
+  if (user?.role === MARRIAGE_COMMITTEE_ROLE) {
+    logger.warn('Marriage committee chair attempted to access another admin module');
+    return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
+  }
   return children;
 };
 
@@ -267,6 +294,7 @@ export const PermissionRoute = ({ children, permission }) => {
 
 const routeGuardExports = {
   AdminRoute,
+  NotForMarriageCommitteeChair,
   MemberRoute,
   PublicRoute,
   RequireAuth,

@@ -7,7 +7,8 @@
  *      financial inputs, runs calculation, selects witnesses, generates
  *      PDF, signs (committee_chair role), and may reject.
  *
- *   2. Fund chairman  (super_admin) — final approval after the four
+ *   2. Fund chairman  (super_admin, and — by fund-owner decision — the
+ *      marriage_committee_chair) — final approval after the four
  *      signatures, then records disbursement.
  */
 
@@ -24,6 +25,12 @@ import {
 } from '../services/marriageSupportService.js';
 import { getStatusHistory, recordStatusChange } from '../services/statusHistoryService.js';
 import { attachMarriageSignatureState } from '../services/marriageSignatureStateService.js';
+import { resolveActorIdentityIds } from '../services/workflowParticipantService.js';
+import {
+  SELF_APPROVAL_FORBIDDEN_BODY,
+  isOwnMarriageRequest,
+  refuseOwnMarriageRequest,
+} from '../services/marriageSelfDealingGuard.js';
 import {
   FINANCING_PROGRAM,
   createRepaymentPlanInTransaction,
@@ -40,8 +47,64 @@ function isCommitteeChair(user) {
   return user && (user.role === 'marriage_committee_chair' || user.role === 'super_admin');
 }
 function isChairman(user) {
-  return user && user.role === 'super_admin'; // for v1, super_admin is the chairman
+  // super_admin is the fund chairman; the marriage committee chair was also
+  // granted the final approval + disbursement for this workflow.
+  return Boolean(user) && (user.role === 'super_admin' || user.role === 'marriage_committee_chair');
 }
+
+/** Ids identifying the authenticated actor: linked member id first, then account id. */
+async function actorIdentityIds(req) {
+  if (Array.isArray(req.actorIdentityIds) && req.actorIdentityIds.length) {
+    return req.actorIdentityIds;
+  }
+  try {
+    return await resolveActorIdentityIds(req.user);
+  } catch (error) {
+    log.warn('[adminMarriage] actor member link lookup failed; using account id', { error: error.message });
+    return req.user?.id ? [String(req.user.id)] : [];
+  }
+}
+
+const CANDIDATE_MIN_QUERY = 2;
+const CANDIDATE_LIMIT = 20;
+
+/**
+ * GET /api/admin/marriage-support/candidates?q=
+ * Narrow member picker for witnesses / committee signer. Returns only
+ * id, full_name and membership_number of active, non-deleted members.
+ */
+export const searchCandidates = async (req, res) => {
+  try {
+    const term = String(req.query?.q ?? '').trim().slice(0, 100);
+    if (term.length < CANDIDATE_MIN_QUERY) {
+      return res.json({ success: true, data: [] });
+    }
+    const escaped = term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const { rows } = await query(
+      `SELECT m.id, m.full_name, m.membership_number
+         FROM members m
+        WHERE m.is_active = true
+          AND m.deleted_at IS NULL
+          AND m.status IS DISTINCT FROM 'suspended'
+          AND (m.full_name ILIKE $1 ESCAPE '\\' OR m.membership_number ILIKE $1 ESCAPE '\\')
+        ORDER BY m.full_name ASC
+        LIMIT $2`,
+      [`%${escaped}%`, CANDIDATE_LIMIT]
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      success: true,
+      data: rows.map((row) => ({
+        id: row.id,
+        full_name: row.full_name || '',
+        membership_number: row.membership_number ?? null,
+      })),
+    });
+  } catch (err) {
+    log.error('[adminMarriage] searchCandidates', { error: err.message });
+    return res.status(500).json({ success: false, error: 'فشل البحث عن الأعضاء' });
+  }
+};
 
 function dateOnly(value) {
   // PostgreSQL DATE is local midnight; UTC conversion can move it back a day.
@@ -146,7 +209,13 @@ export const getRequest = async (req, res) => {
       requestId: request.id,
     });
     const state = await attachMarriageSignatureState({ ...request, signatures });
-    return res.json({ success: true, data: { ...state, history, repayment_plan: repaymentPlan } });
+    // Lets the admin UI match assignments (stored as members.id) to a staff
+    // account that signs through its explicitly linked member row.
+    const currentUserMemberIds = await actorIdentityIds(req);
+    return res.json({
+      success: true,
+      data: { ...state, history, repayment_plan: repaymentPlan, current_user_member_ids: currentUserMemberIds },
+    });
   } catch (err) {
     log.error('[adminMarriage] getRequest', { error: err.message });
     return res.status(500).json({ success: false, error: 'فشل جلب الطلب' });
@@ -160,13 +229,17 @@ export const startCommitteeReview = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
+    // Assignments store members.id: a staff account is recorded under its
+    // explicitly linked member so the later committee signature matches.
+    const [chairMemberId] = await actorIdentityIds(req);
     const updated = await transitionStatus({
       requestId: req.params.id,
       toStatus: MARRIAGE_STATUS.UNDER_COMMITTEE_REVIEW,
       changedById: req.user.id,
       actorRole: 'marriage_committee_chair',
       note: 'بدء المراجعة',
-      extraUpdates: { committee_chair_id: req.user.id, reviewed_at: new Date() },
+      extraUpdates: { committee_chair_id: chairMemberId || req.user.id, reviewed_at: new Date() },
     });
     return res.json({ success: true, data: updated });
   } catch (err) {
@@ -185,6 +258,7 @@ export const linkInitiative = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const initiativeId = req.body?.initiative_id;
     if (!initiativeId) {
       return res.status(400).json({ success: false, code: 'MISSING_INITIATIVE_ID', error: 'معرف المبادرة مطلوب' });
@@ -224,6 +298,7 @@ export const enterCommitteeData = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const {
       contributions_sum = 0,
       previous_ananiyat_count_override = null,
@@ -288,6 +363,7 @@ export const generatePdf = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const updated = await generatePdfAndStamp({
       requestId: req.params.id,
       changedById: req.user.id,
@@ -309,10 +385,12 @@ export const signCommittee = async (req, res) => {
     if (!isCommitteeChair(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس اللجنة' });
     }
+    const [signerMemberId, ...alternateSignerIds] = await actorIdentityIds(req);
     const result = await recordSignature({
       requestId: req.params.id,
       signerRole: SIGNER_ROLE.COMMITTEE_CHAIR,
-      signerMemberId: req.user.id,
+      signerMemberId,
+      alternateSignerIds,
       signerName: req.user.full_name_ar || 'رئيس اللجنة',
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
@@ -347,14 +425,16 @@ export const signWitness = async (req, res) => {
     const expectedId = role === SIGNER_ROLE.WITNESS_1 ? r.witness_1_id : r.witness_2_id;
     const expectedName = role === SIGNER_ROLE.WITNESS_1 ? r.witness_1_name : r.witness_2_name;
 
-    if (!expectedId || String(expectedId) !== String(req.user.id)) {
+    const identityIds = await actorIdentityIds(req);
+    const matchedId = expectedId ? identityIds.find((id) => String(id) === String(expectedId)) : null;
+    if (!matchedId) {
       return res.status(403).json({ success: false, error: 'لست الشاهد المختار لهذا الدور' });
     }
 
     const result = await recordSignature({
       requestId: req.params.id,
       signerRole: role,
-      signerMemberId: req.user.id,
+      signerMemberId: matchedId,
       signerName: expectedName || req.user.full_name_ar || 'شاهد',
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
@@ -404,11 +484,12 @@ export const chairmanApprove = async (req, res) => {
     if (!isChairman(req.user)) {
       return res.status(403).json({ success: false, error: 'مخصص لرئيس الصندوق' });
     }
+    if (await refuseOwnMarriageRequest(req, res)) {return res;}
     const updated = await transitionStatus({
       requestId: req.params.id,
       toStatus: MARRIAGE_STATUS.APPROVED_BY_CHAIRMAN,
       changedById: req.user.id,
-      actorRole: 'super_admin',
+      actorRole: req.user.role,
       note: 'اعتماد رئيس الصندوق',
       extraUpdates: { chairman_id: req.user.id, chairman_approved_at: new Date(), chairman_note: req.body?.note || '' },
     });
@@ -456,6 +537,10 @@ export const recordDisbursement = async (req, res) => {
       return res.status(404).json({ success: false, error: 'الطلب غير موجود' });
     }
     const request = rows[0];
+    if (await isOwnMarriageRequest(req, request)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(SELF_APPROVAL_FORBIDDEN_BODY);
+    }
     if (request.status === MARRIAGE_STATUS.COMPLETED) {
       const existingPlan = await getRepaymentPlanByRequest({
         programType: FINANCING_PROGRAM.MARRIAGE,

@@ -155,6 +155,8 @@ export interface MarriageRequest {
   signatures?: MarriageSignature[];
   history?: MarriageStatusHistoryEntry[];
   repayment_plan?: RepaymentPlan | null;
+  /** Ids identifying the viewer: linked member id first, then account id. */
+  current_user_member_ids?: string[];
   participant_role?: SignerRole | null;
   next_signer_role?: SignerRole | null;
   can_current_user_sign?: boolean;
@@ -207,9 +209,11 @@ export const marriageSupportService = {
   },
 
   async searchWitnessCandidates(searchQuery: string): Promise<MarriageMemberOption[]> {
+    // Narrow committee-only picker: id, full_name, membership_number of
+    // active members (the general /members/search is not open to this role).
     const res = await client.get<MarriageMemberOption[] | ApiEnvelope<MarriageMemberOption[]>>(
-      '/members/search',
-      { params: { q: searchQuery, limit: 20 } }
+      '/admin/marriage-support/candidates',
+      { params: { q: searchQuery } }
     );
     const payload = res.data;
     const candidates = Array.isArray(payload) ? payload : payload.data ?? [];
@@ -401,7 +405,9 @@ export function isCommitteeRole(role?: string): boolean {
 }
 
 export function isChairmanRole(role?: string): boolean {
-  return role === 'super_admin';
+  // Fund-owner decision: the marriage committee chair also gives the final
+  // chairman approval and records the disbursement.
+  return role === 'super_admin' || role === 'marriage_committee_chair';
 }
 
 export function fmtAmount(n?: string | number | null): string {

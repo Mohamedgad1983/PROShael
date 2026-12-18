@@ -264,6 +264,110 @@ describe('recordSignature authorization, order, and idempotency', () => {
   });
 });
 
+describe('recordSignature for a staff account linked to its member row', () => {
+  const STAFF_ACCOUNT_ID = '88888888-8888-4888-8888-888888888888';
+
+  function threeSignatures() {
+    return [
+      { signer_role: SIGNER_ROLE.BENEFICIARY, signer_member_id: IDS.beneficiary },
+      { signer_role: SIGNER_ROLE.WITNESS_1, signer_member_id: IDS.witness1 },
+      { signer_role: SIGNER_ROLE.WITNESS_2, signer_member_id: IDS.witness2 },
+    ];
+  }
+
+  test('signs the committee slot with the linked member id, not the account id', async () => {
+    const request = requestFixture();
+    let insertedSignerId = null;
+    mockClient.query.mockImplementation((sql, params) => {
+      if (sql === 'BEGIN' || sql === 'COMMIT') {return emptyResult();}
+      if (sql.includes('FROM marriage_support_requests') && sql.includes('FOR UPDATE')) {return { rows: [request] };}
+      if (sql.includes('FROM marriage_support_signatures')) {return { rows: threeSignatures() };}
+      if (sql.includes('INSERT INTO marriage_support_signatures')) {
+        insertedSignerId = params[2];
+        return emptyResult();
+      }
+      if (sql.includes('UPDATE marriage_support_requests')) {
+        return { rows: [{ ...request, status: MARRIAGE_STATUS.SIGNATURES_COMPLETE }] };
+      }
+      throw new Error(`Unexpected client SQL: ${sql}`);
+    });
+
+    const result = await recordSignature({
+      requestId: IDS.request,
+      signerRole: SIGNER_ROLE.COMMITTEE_CHAIR,
+      signerMemberId: IDS.chair,
+      alternateSignerIds: [STAFF_ACCOUNT_ID],
+    });
+
+    expect(result.signer_role).toBe(SIGNER_ROLE.COMMITTEE_CHAIR);
+    expect(insertedSignerId).toBe(IDS.chair);
+  });
+
+  test('still accepts a legacy assignment stored as the account id', async () => {
+    const request = requestFixture({ committee_chair_id: STAFF_ACCOUNT_ID });
+    let insertedSignerId = null;
+    mockClient.query.mockImplementation((sql, params) => {
+      if (sql === 'BEGIN' || sql === 'COMMIT') {return emptyResult();}
+      if (sql.includes('FROM marriage_support_requests') && sql.includes('FOR UPDATE')) {return { rows: [request] };}
+      if (sql.includes('FROM marriage_support_signatures')) {return { rows: threeSignatures() };}
+      if (sql.includes('INSERT INTO marriage_support_signatures')) {
+        insertedSignerId = params[2];
+        return emptyResult();
+      }
+      if (sql.includes('UPDATE marriage_support_requests')) {
+        return { rows: [{ ...request, status: MARRIAGE_STATUS.SIGNATURES_COMPLETE }] };
+      }
+      throw new Error(`Unexpected client SQL: ${sql}`);
+    });
+
+    await recordSignature({
+      requestId: IDS.request,
+      signerRole: SIGNER_ROLE.COMMITTEE_CHAIR,
+      signerMemberId: IDS.chair,
+      alternateSignerIds: [STAFF_ACCOUNT_ID],
+    });
+    expect(insertedSignerId).toBe(STAFF_ACCOUNT_ID);
+  });
+
+  test('never lets a linked staff account sign a slot assigned to another member', async () => {
+    const request = requestFixture();
+    mockClient.query.mockImplementation((sql) => {
+      if (sql === 'BEGIN' || sql === 'ROLLBACK') {return emptyResult();}
+      if (sql.includes('FROM marriage_support_requests')) {return { rows: [request] };}
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+
+    await expect(recordSignature({
+      requestId: IDS.request,
+      signerRole: SIGNER_ROLE.COMMITTEE_CHAIR,
+      signerMemberId: '99999999-9999-4999-8999-999999999999',
+      alternateSignerIds: [STAFF_ACCOUNT_ID],
+    })).rejects.toMatchObject({ code: 'SIGNER_MISMATCH' });
+    expect(mockClient.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO marriage_support_signatures'))).toBe(false);
+  });
+
+  test('derives the participant role from the linked member id when no role is given', async () => {
+    const request = requestFixture();
+    mockClient.query.mockImplementation((sql) => {
+      if (sql === 'BEGIN' || sql === 'COMMIT') {return emptyResult();}
+      if (sql.includes('FROM marriage_support_requests') && sql.includes('FOR UPDATE')) {return { rows: [request] };}
+      if (sql.includes('FROM marriage_support_signatures')) {return { rows: threeSignatures() };}
+      if (sql.includes('INSERT INTO marriage_support_signatures')) {return emptyResult();}
+      if (sql.includes('UPDATE marriage_support_requests')) {
+        return { rows: [{ ...request, status: MARRIAGE_STATUS.SIGNATURES_COMPLETE }] };
+      }
+      throw new Error(`Unexpected client SQL: ${sql}`);
+    });
+
+    const result = await recordSignature({
+      requestId: IDS.request,
+      signerMemberId: STAFF_ACCOUNT_ID,
+      alternateSignerIds: [IDS.chair],
+    });
+    expect(result.signer_role).toBe(SIGNER_ROLE.COMMITTEE_CHAIR);
+  });
+});
+
 describe('fourth signature transactionality', () => {
   test('rolls back the signature and status update when history insertion fails', async () => {
     const request = requestFixture();
@@ -541,6 +645,25 @@ describe('next-signer reminders and production notification delivery', () => {
       priority: 'high',
       relatedId: IDS.request,
       data: expect.objectContaining({ required_role: role, action, status }),
+    }));
+  });
+
+  test.each([
+    [MARRIAGE_STATUS.SIGNATURES_COMPLETE, 'approve_request'],
+    [MARRIAGE_STATUS.APPROVED_BY_CHAIRMAN, 'disburse_request'],
+  ])('also notifies the marriage committee chair for chairman step %s', async (status, action) => {
+    const chairMemberId = '99999999-9999-4999-8999-999999999990';
+    mockQuery.mockImplementation((sql, params) => {
+      if (sql.includes('FROM members m')) {
+        return params[0] === 'marriage_committee_chair' ? { rows: [{ id: chairMemberId }] } : { rows: [] };
+      }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+
+    await dispatchActionOwnerNotifications(requestFixture({ status }), status);
+
+    expect(mockCreateMemberNotification).toHaveBeenCalledWith(chairMemberId, expect.objectContaining({
+      data: expect.objectContaining({ action, status }),
     }));
   });
 

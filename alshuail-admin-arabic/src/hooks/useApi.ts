@@ -91,13 +91,22 @@ const toErrorMessage = (err: unknown, fallback = 'Unknown error'): string => {
   return fallback;
 };
 
-export const useDashboardData = (): DashboardDataHook => {
+export interface DashboardDataOptions {
+  /** When false nothing is fetched (e.g. roles that must not read fund stats). */
+  enabled?: boolean;
+}
+
+export const useDashboardData = ({ enabled = true }: DashboardDataOptions = {}): DashboardDataHook => {
   const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return undefined;
+    }
     let isMounted = true;
     let retryTimeout: NodeJS.Timeout;
 
@@ -159,7 +168,7 @@ export const useDashboardData = (): DashboardDataHook => {
         clearTimeout(retryTimeout);
       }
     };
-  }, [retryCount]); // Add retryCount as dependency
+  }, [retryCount, enabled]); // Add retryCount as dependency
 
   return { data, loading, error };
 };

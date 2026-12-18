@@ -4,6 +4,12 @@
  */
 
 import '@testing-library/jest-dom';
+import { TextDecoder, TextEncoder } from 'util';
+
+// jsdom in CRA's Jest lacks TextEncoder/TextDecoder, which react-router v7 needs.
+if (typeof globalThis.TextEncoder === 'undefined') {
+  Object.assign(globalThis, { TextEncoder, TextDecoder });
+}
 
 Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
   value: jest.fn(function getContext(this: HTMLCanvasElement) {
