@@ -17,6 +17,9 @@ jest.unstable_mockModule('../../../src/services/database.js', () => ({
 
 jest.unstable_mockModule('../../../src/config/documentStorage.js', () => ({
   getSignedUrl: mockGetSignedUrl,
+  upload: { single: () => (_req, _res, next) => next() },
+  uploadToSupabase: jest.fn(),
+  deleteFromSupabase: jest.fn(),
 }));
 
 jest.unstable_mockModule('../../../src/services/notificationService.js', () => ({

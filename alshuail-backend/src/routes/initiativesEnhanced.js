@@ -7,7 +7,12 @@
 import express from 'express';
 import { query, getClient } from '../services/database.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { getSignedUrl } from '../config/documentStorage.js';
+import {
+    getSignedUrl,
+    upload,
+    uploadToSupabase as uploadDocumentFile,
+    deleteFromSupabase as deleteDocumentFile
+} from '../config/documentStorage.js';
 import {
     persistIdempotentMemberNotification,
     sendPushNotification
@@ -58,7 +63,8 @@ const UNSAFE_RECEIPT_RESPONSE_KEYS = Object.freeze([
     '_receipt_storage_path',
     '_receipt_original_name',
     '_receipt_file_size',
-    '_receipt_mime_type'
+    '_receipt_mime_type',
+    '_entered_by_staff'
 ]);
 
 const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
@@ -479,6 +485,9 @@ router.get('/admin/all', authenticateToken, adminOnly, async (req, res) => {
         if (status) {
             sql += ' WHERE status = $1';
             params.push(status);
+        } else {
+            // Archived initiatives are hidden unless requested with status=archived.
+            sql += " WHERE status IS DISTINCT FROM 'archived'";
         }
 
         sql += ' ORDER BY created_at DESC';
@@ -525,6 +534,7 @@ router.get('/:id/details', authenticateToken, adminOnly, initiativeIdRequired, a
                 dm.original_name AS _receipt_original_name,
                 dm.file_size AS _receipt_file_size,
                 dm.file_type AS _receipt_mime_type,
+                (dm.id IS NOT NULL AND dm.uploaded_by IS DISTINCT FROM d.member_id) AS _entered_by_staff,
                 json_build_object(
                     'id', m.id,
                     'full_name', m.full_name,
@@ -582,6 +592,12 @@ router.get('/:id/details', authenticateToken, adminOnly, initiativeIdRequired, a
             return {
                 ...safeDonation,
                 review_state: donationReportReviewState(row),
+                // gateway: paid in the app through the payment provider.
+                // staff_entry: a transfer paid outside the app and recorded by staff.
+                // member_transfer: the member uploaded the transfer receipt in the app.
+                entry_source: normalizeStatus(row.settlement_channel) === 'gateway'
+                    ? 'gateway'
+                    : (row._entered_by_staff ? 'staff_entry' : 'member_transfer'),
                 reviewable: !isGatewaySettledDonation(row),
                 receipt_required: !isGatewaySettledDonation(row),
                 net_amount: row.gateway_reversal
@@ -1036,6 +1052,269 @@ router.patch('/donations/:donationId/reject', authenticateToken, adminOnly, dona
     }
 });
 
+// 7b. RECORD A TRANSFER PAID OUTSIDE THE APP (Financial Admin Only)
+// The member paid by bank transfer directly; staff attach the transfer receipt
+// and the contribution is recorded and approved in one step. The receipt is
+// archived under the member (uploaded_by = the staff account), so the same
+// database evidence rules as a member-submitted transfer still apply.
+const manualContributionReceiptUpload = (req, res, next) => {
+    upload.single('receipt')(req, res, (error) => {
+        if (!error) {
+            return next();
+        }
+        return res.status(400).json({
+            success: false,
+            error: error.code === 'LIMIT_FILE_SIZE'
+                ? 'حجم صورة الإيصال أكبر من الحد المسموح (10 ميجابايت)'
+                : 'صيغة الإيصال غير مدعومة. استخدم JPG أو PNG أو WebP أو PDF.'
+        });
+    });
+};
+
+const MANUAL_CONTRIBUTION_MAX_AMOUNT = 1_000_000;
+const MANUAL_CONTRIBUTION_STATUSES = new Set(['active', 'completed']);
+
+const manualContributionReference = () => {
+    const timestamp = Date.now().toString().slice(-6);
+    const random = Math.random().toString(36).substring(2, 6).toUpperCase();
+    return `CT-${new Date().getFullYear()}-${timestamp}${random}`;
+};
+
+// Accepts YYYY-MM-DD only; returns null for anything else or a future date.
+const parseManualPaymentDate = (value) => {
+    if (value === undefined || value === null || String(value).trim() === '') {
+        return new Date().toISOString().slice(0, 10);
+    }
+    const text = String(value).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return null;
+    }
+    const parsed = new Date(`${text}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
+        return null;
+    }
+    // One day of tolerance covers the Riyadh/UTC date boundary.
+    if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        return null;
+    }
+    return text;
+};
+
+router.post(
+    '/:id/manual-contributions',
+    authenticateToken,
+    adminOnly,
+    donationReviewerOnly,
+    initiativeIdRequired,
+    manualContributionReceiptUpload,
+    async (req, res) => {
+        let client;
+        let transactionOpen = false;
+        let savedFilePath = null;
+        const fail = async (status, body) => {
+            if (client && transactionOpen) {
+                await client.query('ROLLBACK');
+                transactionOpen = false;
+            }
+            return res.status(status).json({ success: false, ...body });
+        };
+
+        try {
+            const { id } = req.params;
+            const memberId = String(req.body?.member_id || '').trim();
+            const clientRequestId = String(req.body?.client_request_id || '').trim() || null;
+            const notes = normalizeReviewReason(req.body?.notes) || null;
+            const amount = Number(req.body?.amount);
+            const paymentDate = parseManualPaymentDate(req.body?.payment_date);
+
+            if (!isUuid(memberId)) {
+                return fail(400, { error: 'يجب اختيار العضو المساهم' });
+            }
+            if (clientRequestId && !isUuid(clientRequestId)) {
+                return fail(400, { error: 'معرف عملية المساهمة غير صالح' });
+            }
+            if (!Number.isFinite(amount) || amount <= 0 || amount > MANUAL_CONTRIBUTION_MAX_AMOUNT) {
+                return fail(400, { error: 'مبلغ المساهمة غير صالح' });
+            }
+            if (Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) {
+                return fail(400, { error: 'مبلغ المساهمة لا يقبل أكثر من خانتين عشريتين' });
+            }
+            if (!paymentDate) {
+                return fail(400, { error: 'تاريخ الحوالة غير صالح أو في المستقبل' });
+            }
+            if (notes && notes.length > 500) {
+                return fail(400, { error: 'الملاحظات طويلة جداً؛ الحد الأقصى 500 حرف' });
+            }
+            // Only a documented bank transfer is accepted outside the gateway.
+            const method = String(req.body?.payment_method || 'bank_transfer').trim().toLowerCase();
+            if (method !== 'bank_transfer') {
+                return fail(400, {
+                    code: 'UNVERIFIED_INITIATIVE_PAYMENT_METHOD',
+                    error: 'الإضافة اليدوية تقبل الحوالة البنكية الموثقة بإيصال فقط'
+                });
+            }
+
+            client = await getClient();
+            await client.query('BEGIN');
+            transactionOpen = true;
+
+            // Lock order: initiative, then contribution, then receipt.
+            const initiativeResult = await client.query(
+                `SELECT id, status,
+                        COALESCE(NULLIF(title_ar, ''), NULLIF(title_en, ''), title) AS title
+                   FROM initiatives
+                  WHERE id = $1
+                  FOR UPDATE`,
+                [id]
+            );
+            const initiative = initiativeResult.rows[0];
+            if (!initiative) {
+                return fail(404, { error: 'المبادرة غير موجودة' });
+            }
+            if (!MANUAL_CONTRIBUTION_STATUSES.has(normalizeStatus(initiative.status))) {
+                return fail(409, {
+                    code: 'INITIATIVE_NOT_OPEN_FOR_MANUAL_CONTRIBUTION',
+                    error: 'لا يمكن إضافة مساهمة لمبادرة مسودة أو مؤرشفة'
+                });
+            }
+
+            // A lost response may make the admin submit again: return the
+            // original row instead of recording the same transfer twice.
+            if (clientRequestId) {
+                const replay = await client.query(
+                    `SELECT * FROM initiative_donations
+                      WHERE member_id = $1 AND client_request_id = $2
+                      LIMIT 1`,
+                    [memberId, clientRequestId]
+                );
+                if (replay.rows[0]) {
+                    await client.query('COMMIT');
+                    transactionOpen = false;
+                    return res.json({
+                        success: true,
+                        idempotent_replay: true,
+                        message: 'تم تسجيل هذه المساهمة مسبقاً',
+                        donation: donationWithoutRawReceipt(replay.rows[0])
+                    });
+                }
+            }
+
+            if (!req.file) {
+                return fail(400, {
+                    code: 'INITIATIVE_RECEIPT_REQUIRED',
+                    error: 'يجب إرفاق صورة إيصال الحوالة'
+                });
+            }
+
+            const memberResult = await client.query(
+                'SELECT id, full_name FROM members WHERE id = $1',
+                [memberId]
+            );
+            if (!memberResult.rows[0]) {
+                return fail(404, { error: 'العضو غير موجود' });
+            }
+
+            const reference = manualContributionReference();
+            const uploaded = await uploadDocumentFile(req.file, memberId, 'receipts');
+            savedFilePath = uploaded.path;
+
+            const documentResult = await client.query(
+                `INSERT INTO documents_metadata (
+                   member_id, uploaded_by, title, description, category,
+                   file_path, file_size, file_type, original_name, status
+                 ) VALUES ($1, $2, $3, $4, 'receipts', $5, $6, $7, $8, 'active')
+                 RETURNING id`,
+                [
+                    memberId,
+                    req.adminUser.id,
+                    `وصل مساهمة - ${initiative.title || 'مبادرة عائلية'}`,
+                    notes || `مساهمة رقم ${reference} (إدخال يدوي من الإدارة)`,
+                    uploaded.path,
+                    uploaded.size,
+                    uploaded.type,
+                    req.file.originalname
+                ]
+            );
+
+            const inserted = await client.query(
+                `INSERT INTO initiative_donations (
+                   initiative_id, member_id, amount, payment_method, status,
+                   payment_reference, notes, payment_date,
+                   receipt_document_id, client_request_id
+                 ) VALUES ($1, $2, $3, 'bank_transfer', 'pending', $4, $5, $6, $7, $8)
+                 RETURNING id`,
+                [id, memberId, amount, reference, notes, paymentDate,
+                    documentResult.rows[0].id, clientRequestId]
+            );
+
+            // Same transition as the review route, so the amount trigger and
+            // the approval-audit constraint see an ordinary approval.
+            const approved = await client.query(
+                `UPDATE initiative_donations
+                    SET approved_by = $1, approval_date = NOW(), status = 'completed'
+                  WHERE id = $2
+                  RETURNING *`,
+                [req.adminUser.id, inserted.rows[0].id]
+            );
+            const donation = { ...approved.rows[0], initiative_title: initiative.title };
+
+            const { notification } = await persistDonationDecisionNotification({
+                client,
+                donation,
+                decision: 'approved'
+            });
+            await client.query('COMMIT');
+            transactionOpen = false;
+            savedFilePath = null;
+
+            log.info('Manual initiative contribution recorded', {
+                donationId: donation.id,
+                initiativeId: id,
+                memberId,
+                recordedBy: req.adminUser.id
+            });
+            await deliverDonationDecisionPush({ donation, decision: 'approved', notification });
+
+            return res.status(201).json({
+                success: true,
+                idempotent_replay: false,
+                message: 'تمت إضافة المساهمة واعتمادها',
+                donation: donationWithoutRawReceipt(donation)
+            });
+        } catch (error) {
+            if (client && transactionOpen) {
+                try {
+                    await client.query('ROLLBACK');
+                } catch {
+                    // The original error remains authoritative.
+                }
+            }
+            if (savedFilePath) {
+                try {
+                    await deleteDocumentFile(savedFilePath);
+                } catch (cleanupError) {
+                    log.warn('Failed to clean up manual contribution receipt', {
+                        error: cleanupError.message
+                    });
+                }
+            }
+            const isDuplicate = error.code === '23505';
+            const isEvidenceConflict = error.code === '23514';
+            log.error('Manual initiative contribution error', { error: error.message, code: error.code });
+            return res.status(isDuplicate || isEvidenceConflict ? 409 : 500).json({
+                success: false,
+                error: isDuplicate
+                    ? 'هذه المساهمة مسجلة مسبقاً، حدّث التقرير'
+                    : isEvidenceConflict
+                        ? 'تعذر تسجيل المساهمة لأن إيصال الحوالة غير صالح'
+                        : 'تعذر تسجيل المساهمة، يرجى المحاولة مرة أخرى'
+            });
+        } finally {
+            client?.release();
+        }
+    }
+);
+
 // 8. GET NON-CONTRIBUTORS FOR INITIATIVE (Admin Only)
 router.get('/:id/non-contributors', authenticateToken, adminOnly, initiativeIdRequired, async (req, res) => {
     try {
@@ -1362,7 +1641,7 @@ router.get('/previous', authenticateToken, async (req, res) => {
     try {
         const result = await query(
             'SELECT * FROM initiatives WHERE status = ANY($1) ORDER BY end_date DESC LIMIT 50',
-            [['completed', 'archived']]
+            [['completed']]
         );
 
         res.json({ initiatives: result.rows });
