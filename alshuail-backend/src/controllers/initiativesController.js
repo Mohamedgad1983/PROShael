@@ -101,6 +101,14 @@ export const getAllInitiatives = async (req, res) => {
       activitiesParams.push(status);
     }
 
+    // Archived initiatives are hidden from every list unless the caller asks
+    // for status=archived explicitly. Their records (and any electronic payment
+    // evidence) are kept; they just stop appearing in the apps and dashboard.
+    if (!status) {
+      initiativesConditions.push(`status IS DISTINCT FROM 'archived'`);
+      activitiesConditions.push(`status IS DISTINCT FROM 'archived'`);
+    }
+
     // category filter — only `activities` has main_category_id
     if (category) {
       activitiesConditions.push(`main_category_id = $${aIdx++}`);

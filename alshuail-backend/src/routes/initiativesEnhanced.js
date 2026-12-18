@@ -485,6 +485,9 @@ router.get('/admin/all', authenticateToken, adminOnly, async (req, res) => {
         if (status) {
             sql += ' WHERE status = $1';
             params.push(status);
+        } else {
+            // Archived initiatives are hidden unless requested with status=archived.
+            sql += " WHERE status IS DISTINCT FROM 'archived'";
         }
 
         sql += ' ORDER BY created_at DESC';
@@ -1638,7 +1641,7 @@ router.get('/previous', authenticateToken, async (req, res) => {
     try {
         const result = await query(
             'SELECT * FROM initiatives WHERE status = ANY($1) ORDER BY end_date DESC LIMIT 50',
-            [['completed', 'archived']]
+            [['completed']]
         );
 
         res.json({ initiatives: result.rows });
