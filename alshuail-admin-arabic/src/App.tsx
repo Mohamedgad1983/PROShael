@@ -275,6 +275,9 @@ const App: React.FC = () => {
 
               {/* Initiative Report - Keep separate route for detail page */}
               <Route path="/admin/initiatives/:id/report" element={<AdminRoute><div className="admin-portal admin-standalone"><InitiativeReport /></div></AdminRoute>} />
+              {/* Same report under the marriage-support area, the only admin
+                  path the marriage committee chair is allowed to open. */}
+              <Route path="/admin/marriage-support/initiatives/:id/report" element={<AdminRoute><div className="admin-portal admin-standalone"><InitiativeReport /></div></AdminRoute>} />
 
               {/* Tayseer staff may hold non-admin primary roles, so keep RequireAuth,
                   but never let the marriage committee chair in. */}

@@ -7,7 +7,7 @@ import SimpleHijriDatePicker from '../../components/Common/SimpleHijriDatePicker
 import useActiveMemberCount from '../../hooks/useActiveMemberCount';
 
 import { API_BASE_URL } from '../../utils/apiConfig';
-import { buildInitiativePayload, InitiativeFormValues } from '../../utils/initiativeForm';
+import { buildInitiativePayload, INITIATIVE_COMMITTEE_LABELS, InitiativeFormValues } from '../../utils/initiativeForm';
 import { logger } from '../../utils/logger';
 import { WHATSAPP_BROADCAST_HINT,WHATSAPP_BROADCAST_LABEL,canSendWhatsAppBroadcast,formatInboxSkippedReason,formatWhatsAppBroadcastSummary,readWhatsAppBroadcastResult } from '../../utils/whatsappBroadcast';
 
@@ -22,6 +22,7 @@ interface Initiative {
     target_amount: number | null;
     current_amount: number;
     status: string;
+    committee?: string | null;
     min_contribution?: number;
     max_contribution?: number;
     start_date?: string;
@@ -80,7 +81,7 @@ const InitiativesManagement = () => {
         title_ar: '', title_en: '', description_ar: '', description_en: '',
         beneficiary_name_ar: '', beneficiary_name_en: '',
         target_amount: '', min_contribution: '', max_contribution: '',
-        start_date: '', end_date: '', status: 'active'
+        start_date: '', end_date: '', status: 'active', committee: ''
     });
 
     const API_URL = API_BASE_URL;
@@ -213,7 +214,7 @@ const InitiativesManagement = () => {
             title_ar: '', title_en: '', description_ar: '', description_en: '',
             beneficiary_name_ar: '', beneficiary_name_en: '',
             target_amount: '', min_contribution: '', max_contribution: '',
-            start_date: '', end_date: '', status: 'active'
+            start_date: '', end_date: '', status: 'active', committee: ''
         });
     };
 
@@ -427,6 +428,13 @@ const InitiativesManagement = () => {
                                 </span>
                             </div>
 
+                            {init.committee && INITIATIVE_COMMITTEE_LABELS[init.committee] && (
+                                <p className="mb-2">
+                                    <span className="inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800">
+                                        {INITIATIVE_COMMITTEE_LABELS[init.committee]}
+                                    </span>
+                                </p>
+                            )}
                             {init.beneficiary_name_ar && (
                                 <p className="text-sm text-gray-600 mb-3">المستفيد: {init.beneficiary_name_ar}</p>
                             )}
@@ -498,7 +506,8 @@ const InitiativesManagement = () => {
                                             max_contribution: String(init.max_contribution || ''),
                                             start_date: '',
                                             end_date: '',
-                                            status: init.status || 'draft'
+                                            status: init.status || 'draft',
+                                            committee: init.committee || ''
                                         });
                                         setShowCreateModal(true);
                                     }}
@@ -739,6 +748,27 @@ const InitiativesManagement = () => {
                                         required={false}
                                     />
                                 </div>
+                            </div>
+
+                            <div>
+                                <label htmlFor="initiative-committee" className="block text-sm font-medium text-gray-700 mb-1">
+                                    اللجنة المسؤولة {!isEditMode && <span className="text-red-600">*</span>}
+                                </label>
+                                <select
+                                    id="initiative-committee"
+                                    value={formData.committee}
+                                    required={!isEditMode}
+                                    onChange={(e) => setFormData({ ...formData, committee: e.target.value })}
+                                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                >
+                                    <option value="">{isEditMode ? 'بدون لجنة' : 'اختر اللجنة'}</option>
+                                    {Object.entries(INITIATIVE_COMMITTEE_LABELS).map(([value, label]) => (
+                                        <option key={value} value={value}>{label}</option>
+                                    ))}
+                                </select>
+                                <p className="mt-1 text-xs text-gray-500">
+                                    رئيس اللجنة يرى المبادرة في صفحته ويضيف المساهمين، والاعتماد يبقى للإدارة.
+                                </p>
                             </div>
 
                             <div>

@@ -15,6 +15,18 @@ export const INITIATIVE_STATUSES = Object.freeze([
   'archived'
 ]);
 
+// Committees an initiative can be assigned to. The chair role of a committee
+// may record transfers for its initiatives; only marriage has a chair account.
+export const INITIATIVE_COMMITTEES = Object.freeze([
+  'marriage',
+  'service_suspension',
+  'diyas'
+]);
+
+export const COMMITTEE_BY_CHAIR_ROLE = Object.freeze({
+  marriage_committee_chair: 'marriage'
+});
+
 export const isUuid = (value) => UUID_PATTERN.test(String(value || '').trim());
 
 const normalizeText = (value) => {
@@ -116,6 +128,15 @@ export const normalizeInitiativeInput = (input = {}, { partial = false } = {}) =
       data.max_contribution !== null && data.max_contribution !== undefined &&
       data.min_contribution > data.max_contribution) {
     errors.push('الحد الأدنى للمساهمة لا يمكن أن يتجاوز الحد الأقصى');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'committee')) {
+    const committee = normalizeText(input.committee);
+    if (committee !== null && !INITIATIVE_COMMITTEES.includes(committee)) {
+      errors.push('اللجنة المختارة غير صالحة');
+    } else {
+      data.committee = committee;
+    }
   }
 
   if (Object.prototype.hasOwnProperty.call(input, 'status') || !partial) {
