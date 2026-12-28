@@ -9,6 +9,15 @@ import { logger } from './logger';
 const STANDARD_ADMIN_ROLES = ['admin', 'super_admin', 'moderator', 'financial_manager'];
 const MARRIAGE_COMMITTEE_ROLE = 'marriage_committee_chair';
 const MARRIAGE_SUPPORT_ADMIN_PATH = '/admin/marriage-support';
+const REQUESTS_ADMIN_PATH = '/admin/requests';
+
+// Staff roles confined to part of the admin area: the first path is their home.
+const RESTRICTED_ROLE_PATHS = {
+  [MARRIAGE_COMMITTEE_ROLE]: [MARRIAGE_SUPPORT_ADMIN_PATH, REQUESTS_ADMIN_PATH],
+  executive_director: [REQUESTS_ADMIN_PATH]
+};
+
+const isWithin = (pathname, base) => pathname === base || pathname.startsWith(`${base}/`);
 
 export const isMarriageSupportAdminPath = (pathname = '') =>
   pathname === MARRIAGE_SUPPORT_ADMIN_PATH ||
@@ -42,14 +51,14 @@ export const AdminRoute = ({ children }) => {
   }
 
   const isStandardAdmin = STANDARD_ADMIN_ROLES.includes(user.role);
-  const isMarriageCommitteeChair = user.role === MARRIAGE_COMMITTEE_ROLE;
+  const allowedPaths = RESTRICTED_ROLE_PATHS[user.role];
 
-  if (isMarriageCommitteeChair && !isMarriageSupportAdminPath(location.pathname)) {
-    logger.warn('Marriage committee chair attempted to access another admin module');
-    return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
+  if (allowedPaths && !allowedPaths.some((base) => isWithin(location.pathname, base))) {
+    logger.warn('Restricted staff role attempted to access another admin module');
+    return <Navigate to={allowedPaths[0]} replace />;
   }
 
-  if (!isStandardAdmin && !isMarriageCommitteeChair) {
+  if (!isStandardAdmin && !allowedPaths) {
     // User is a member, redirect to mobile dashboard
     logger.warn('Member attempted to access admin route, redirecting to mobile');
     return <Navigate to="/mobile/dashboard" replace />;
@@ -67,9 +76,10 @@ export const AdminRoute = ({ children }) => {
 export const NotForMarriageCommitteeChair = ({ children }) => {
   useLocation();
   const user = readStoredUser();
-  if (user?.role === MARRIAGE_COMMITTEE_ROLE) {
-    logger.warn('Marriage committee chair attempted to access another admin module');
-    return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
+  const allowedPaths = RESTRICTED_ROLE_PATHS[user?.role];
+  if (allowedPaths) {
+    logger.warn('Restricted staff role attempted to access another admin module');
+    return <Navigate to={allowedPaths[0]} replace />;
   }
   return children;
 };
@@ -132,8 +142,8 @@ export const PublicRoute = ({ children }) => {
       return <Navigate to="/mobile/dashboard" replace />;
     } else if (STANDARD_ADMIN_ROLES.includes(user.role)) {
       return <Navigate to="/admin/dashboard" replace />;
-    } else if (user.role === MARRIAGE_COMMITTEE_ROLE) {
-      return <Navigate to={MARRIAGE_SUPPORT_ADMIN_PATH} replace />;
+    } else if (RESTRICTED_ROLE_PATHS[user.role]) {
+      return <Navigate to={RESTRICTED_ROLE_PATHS[user.role][0]} replace />;
     }
   }
 

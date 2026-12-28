@@ -10,6 +10,8 @@ import { API_BASE_URL } from '../../utils/apiConfig';
 
 interface CommitteeInitiative {
     id: string;
+    serial_number?: string | null;
+    request_stage?: string | null;
     title_ar?: string | null;
     title_en?: string | null;
     status: string;
@@ -55,6 +57,7 @@ const CommitteeInitiativesPanel = () => {
             </h2>
             <p style={{ fontSize: 13, color: '#64748b', marginBottom: 14 }}>
                 افتح المبادرة لإضافة من دفع بحوالة بنكية. الإضافة تُرسل للإدارة للاعتماد.
+                بعد اكتمال الخطوات حوّل الطلب إلى المدير التنفيذي من صفحة «الطلبات».
             </p>
 
             {loading && <p style={{ color: '#64748b', fontSize: 14 }}>جارٍ التحميل…</p>}
@@ -77,9 +80,12 @@ const CommitteeInitiativesPanel = () => {
                                 {initiative.title_ar || initiative.title_en || 'مبادرة'}
                             </div>
                             <div style={{ fontSize: 13, color: '#64748b', marginTop: 2 }}>
+                                {initiative.serial_number && <span dir="ltr">{initiative.serial_number}</span>}
+                                {initiative.serial_number && ' · '}
                                 تم جمع {money(initiative.current_amount)}
                                 {initiative.pending_count > 0 && ` · ${initiative.pending_count} بانتظار الاعتماد`}
                                 {initiative.status === 'completed' && ' · مكتملة'}
+                                {initiative.request_stage && initiative.request_stage !== 'committee' && ' · تم تحويل الطلب'}
                             </div>
                         </div>
                         <button

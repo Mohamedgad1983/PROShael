@@ -95,3 +95,23 @@ describe('NotForMarriageCommitteeChair', () => {
     expect(screen.getByTestId('path')).toHaveTextContent('/admin/tayseer');
   });
 });
+
+describe('requests area for restricted staff roles', () => {
+  test('the executive director is kept inside /admin/requests', () => {
+    loginAs('executive_director');
+    renderAt('/admin/dashboard');
+    expect(screen.getByTestId('path')).toHaveTextContent('/admin/requests');
+  });
+
+  test('the executive director cannot open marriage support or tayseer', () => {
+    loginAs('executive_director');
+    renderAt('/admin/marriage-support');
+    expect(screen.getByTestId('path')).toHaveTextContent('/admin/requests');
+  });
+
+  test('the chair may open the requests page as well as marriage support', () => {
+    loginAs('marriage_committee_chair');
+    renderAt('/admin/requests');
+    expect(screen.getByTestId('path')).toHaveTextContent('/admin/requests');
+  });
+});

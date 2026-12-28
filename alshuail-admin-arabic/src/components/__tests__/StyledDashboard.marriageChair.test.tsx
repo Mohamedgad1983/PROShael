@@ -35,6 +35,7 @@ jest.mock('../../pages/admin/InitiativesManagement', () => mockStub('initiatives
 jest.mock('../../pages/admin/LoanRequestsList', () => mockStub('loan-requests'));
 jest.mock('../../pages/admin/TayseerIntake', () => mockStub('tayseer'));
 jest.mock('../../pages/admin/MarriageSupportList', () => mockStub('marriage-support'));
+jest.mock('../../pages/admin/InitiativeRequests', () => mockStub('requests'));
 jest.mock('../../pages/admin/SubscriptionDashboard', () => mockStub('subscriptions'));
 jest.mock('../Reports/ExpenseManagement.jsx', () => mockStub('expenses'));
 jest.mock('../Members/MemberDocuments', () => mockStub('member-documents'));
@@ -70,10 +71,10 @@ afterEach(() => {
 });
 
 describe('StyledDashboard for the marriage committee chair', () => {
-  test('shows only the marriage-support sidebar item and never loads dashboard stats', () => {
+  test('shows only marriage support and requests, and never loads dashboard stats', () => {
     const { container } = renderAs('marriage_committee_chair', '/admin/marriage-support');
 
-    expect(navLabels(container)).toEqual(['💍 دعم الزواج']);
+    expect(navLabels(container)).toEqual(['💍 دعم الزواج', '📥 الطلبات']);
     expect(screen.queryByText('إدارية')).not.toBeInTheDocument();
     expect(screen.getAllByTestId('section-marriage-support').length).toBeGreaterThan(0);
     expect(mockedUseDashboardData).toHaveBeenCalled();
@@ -86,6 +87,13 @@ describe('StyledDashboard for the marriage committee chair', () => {
     renderAs('marriage_committee_chair', '/admin/members');
     expect(screen.queryByTestId('section-members')).not.toBeInTheDocument();
     expect(screen.getAllByTestId('section-marriage-support').length).toBeGreaterThan(0);
+  });
+
+  test('the executive director sees the requests section only', () => {
+    const { container } = renderAs('executive_director', '/admin/dashboard');
+    expect(navLabels(container)).toEqual(['📥 الطلبات']);
+    expect(screen.getAllByTestId('section-requests').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('section-marriage-support')).not.toBeInTheDocument();
   });
 
   test('a super admin keeps the full sidebar and loads stats', () => {

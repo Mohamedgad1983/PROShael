@@ -23,6 +23,7 @@ interface Initiative {
     current_amount: number;
     status: string;
     committee?: string | null;
+    serial_number?: string | null;
     min_contribution?: number;
     max_contribution?: number;
     start_date?: string;
@@ -428,6 +429,11 @@ const InitiativesManagement = () => {
                                 </span>
                             </div>
 
+                            {init.serial_number && (
+                                <p className="mb-2 text-xs font-bold text-gray-500" dir="ltr" style={{ textAlign: 'right' }}>
+                                    {init.serial_number}
+                                </p>
+                            )}
                             {init.committee && INITIATIVE_COMMITTEE_LABELS[init.committee] && (
                                 <p className="mb-2">
                                     <span className="inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800">
