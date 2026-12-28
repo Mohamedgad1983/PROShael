@@ -36,6 +36,16 @@ if (process.env.NODE_ENV !== 'test') {
   logger.debug('[InitiativesManagement] Component loaded');
 }
 
+// A stored date as YYYY-MM-DD, so that saving an edit keeps it instead of clearing it.
+const storedDate = (value?: string | null): string => {
+    if (!value) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
 const InitiativesManagement = () => {
     const navigate = useNavigate();
     const [initiatives, setInitiatives] = useState<Initiative[]>([]);
@@ -510,8 +520,8 @@ const InitiativesManagement = () => {
                                             target_amount: init.target_amount == null ? '' : String(init.target_amount),
                                             min_contribution: String(init.min_contribution || ''),
                                             max_contribution: String(init.max_contribution || ''),
-                                            start_date: '',
-                                            end_date: '',
+                                            start_date: storedDate(init.start_date),
+                                            end_date: storedDate(init.end_date),
                                             status: init.status || 'draft',
                                             committee: init.committee || ''
                                         });
