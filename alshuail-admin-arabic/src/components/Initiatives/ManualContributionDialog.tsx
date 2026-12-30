@@ -20,6 +20,8 @@ interface Props {
     initiativeId: string;
     initiativeTitle: string;
     members: ManualContributionMember[];
+    /** Committee chair: the entry waits for a financial reviewer. */
+    pendingReview?: boolean;
     onClose: () => void;
     onSaved: (message: string) => void;
 }
@@ -43,7 +45,7 @@ const newRequestId = () => (
 const memberName = (member: ManualContributionMember) =>
     member.full_name || member.full_name_en || 'عضو العائلة';
 
-const ManualContributionDialog = ({ initiativeId, initiativeTitle, members, onClose, onSaved }: Props) => {
+const ManualContributionDialog = ({ initiativeId, initiativeTitle, members, pendingReview = false, onClose, onSaved }: Props) => {
     // One id per opened form: a repeated submit returns the first record.
     const [requestId] = useState(newRequestId);
     const [search, setSearch] = useState('');
@@ -110,7 +112,7 @@ const ManualContributionDialog = ({ initiativeId, initiativeTitle, members, onCl
                 form,
                 { headers: { Authorization: `Bearer ${token}` } }
             );
-            onSaved(response.data?.message || 'تمت إضافة المساهمة واعتمادها');
+            onSaved(response.data?.message || (pendingReview ? 'تمت إضافة المساهمة وإرسالها للاعتماد' : 'تمت إضافة المساهمة واعتمادها'));
         } catch (requestError) {
             setError(
                 axios.isAxiosError(requestError)
@@ -136,10 +138,11 @@ const ManualContributionDialog = ({ initiativeId, initiativeTitle, members, onCl
             >
                 <div className="border-b border-slate-200 px-6 py-4">
                     <h2 id="manual-contribution-title" className="text-xl font-extrabold text-slate-900">
-                        إضافة مساهمة يدوية
+                        {pendingReview ? 'إضافة مساهم' : 'إضافة مساهمة يدوية'}
                     </h2>
                     <p className="mt-1 text-sm leading-6 text-slate-600">
-                        لمن دفع بحوالة بنكية خارج التطبيق في «{initiativeTitle}». تُعتمد المساهمة فور الحفظ.
+                        لمن دفع بحوالة بنكية خارج التطبيق في «{initiativeTitle}».{' '}
+                        {pendingReview ? 'تُرسل المساهمة للإدارة للاعتماد.' : 'تُعتمد المساهمة فور الحفظ.'}
                     </p>
                 </div>
 
@@ -297,7 +300,7 @@ const ManualContributionDialog = ({ initiativeId, initiativeTitle, members, onCl
                         className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-70"
                     >
                         {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                        {saving ? 'جارٍ الحفظ…' : 'حفظ واعتماد المساهمة'}
+                        {saving ? 'جارٍ الحفظ…' : (pendingReview ? 'حفظ وإرسال للاعتماد' : 'حفظ واعتماد المساهمة')}
                     </button>
                 </div>
             </form>

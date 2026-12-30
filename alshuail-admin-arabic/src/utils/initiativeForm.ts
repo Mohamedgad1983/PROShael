@@ -11,15 +11,22 @@ export interface InitiativeFormValues {
   start_date: string;
   end_date: string;
   status: string;
+  committee?: string;
 }
+
+export const INITIATIVE_COMMITTEE_LABELS: Record<string, string> = {
+  marriage: 'لجنة الزواج',
+  service_suspension: 'لجنة إيقاف الخدمات',
+  diyas: 'لجنة الديات'
+};
 
 const optionalNumber = (value: string): number | null => {
   const normalized = value.trim();
   return normalized === '' ? null : Number(normalized);
 };
 
-const optionalText = (value: string): string | null => {
-  const normalized = value.trim();
+const optionalText = (value?: string | null): string | null => {
+  const normalized = (value ?? '').trim();
   return normalized === '' ? null : normalized;
 };
 
@@ -39,5 +46,6 @@ export const buildInitiativePayload = (form: InitiativeFormValues) => ({
   max_contribution: optionalNumber(form.max_contribution),
   start_date: optionalText(form.start_date),
   end_date: optionalText(form.end_date),
-  status: form.status
+  status: form.status,
+  committee: optionalText(form.committee)
 });

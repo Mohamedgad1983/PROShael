@@ -4,9 +4,9 @@ import { API_BASE_URL } from '../../utils/apiConfig';
 import './WhatsAppQueuePanel.css';
 
 type Settings = { enabled: boolean; batch_size: number; interval_seconds: number };
-type Campaign = { campaign_id: string; body: string; scheduled_at: string; total: number; accepted: number; pending: number; failed: number };
+type Campaign = { campaign_id: string; body: string; scheduled_at: string; total: number; accepted: number; pending: number; failed: number; no_phone?: number };
 type ProviderState = { ready?: boolean; code?: string; queued?: number; provider?: string };
-type Snapshot = { settings: Settings; worker_enabled: boolean; provider_name?: string; provider?: ProviderState; counts: { status: string; count: number }[]; campaigns: Campaign[] };
+type Snapshot = { settings: Settings; worker_enabled: boolean; provider_name?: string; provider?: ProviderState; counts: { status: string; count: number }[]; failure_reasons?: { detail: string; count: number }[]; campaigns: Campaign[] };
 const providerLabels: Record<string,string> = { hrwhats:'HRwhats', waslatech:'WaslaTech', ultramsg:'Ultramsg' };
 const providerCodeLabels: Record<string,string> = { CONFIGURED:'مُعد للإرسال', NOT_CONFIGURED:'غير مُعد (بيانات الربط ناقصة)' };
 const HRWHATS_TEMPLATES = ['alshuail_update','alshuail_announcement','alshuail_staff_alert'];
@@ -16,7 +16,7 @@ function describeProvider(snapshot: Snapshot) {
   return { key, label: providerLabels[key] || key, ready: Boolean(snapshot.provider?.ready),
     code: snapshot.provider?.code, queued: snapshot.provider?.queued };
 }
-const statusLabels: Record<string,string> = { pending:'بالانتظار',sending:'جارٍ الإرسال',accepted:'قبلها مزود الخدمة',failed:'فشلت',unknown:'تحتاج مراجعة',skipped:'مستبعدة بالتفضيلات',cancelled:'ملغاة' };
+const statusLabels: Record<string,string> = { pending:'بالانتظار',sending:'جارٍ الإرسال',accepted:'قبلها مزود الخدمة',failed:'رفضها مزود الخدمة',no_phone:'أعضاء بدون رقم جوال',unknown:'تحتاج مراجعة',skipped:'مستبعدة بالتفضيلات',cancelled:'ملغاة' };
 const call = async (path: string, method = 'GET', body?: object) => {
   const token = localStorage.getItem('auth_token') || localStorage.getItem('token');
   const response = await axios.request({url:`${API_BASE_URL}/admin/whatsapp${path}`,method,data:body,timeout:30000,
@@ -64,6 +64,9 @@ export default function WhatsAppQueuePanel() {
       {provider.key === 'hrwhats' && <p>يرسل HRwhats الرسائل عبر قوالب معتمدة من Meta فقط: <bdi dir="ltr">{HRWHATS_TEMPLATES.join('، ')}</bdi>. التحديثات (المدفوعات والطلبات) تُرسل بقالب التحديث، والإعلانات والمبادرات وكل الرسائل المرسلة من هذه الصفحة بقالب الإعلان (رسالة تسويقية مدفوعة) أيًا كان نوعها، وتنبيهات فريق المراجعة بقالب تنبيه الفريق. يظهر نص رسالتك داخل القالب.</p>}
     </div>}
     <div className="wa-metrics">{snapshot?.counts.map(item => <div key={item.status}><strong>{item.count.toLocaleString('ar-SA')}</strong><span>{statusLabels[item.status] || item.status}</span></div>)}</div>
+    {snapshot?.counts.some(item => item.status === 'no_phone') && <p className="wa-note">الأعضاء بدون رقم جوال لم تُرسل لهم الرسالة لعدم وجود رقم مسجّل. نزّل قائمتهم من صفحة الأعضاء بزر «الأعضاء بدون أرقام» ثم أضف أرقامهم.</p>}
+    {!!snapshot?.failure_reasons?.length && <div className="wa-note"><strong>أسباب الرفض كما وردت من مزود الخدمة</strong>
+      <ul>{snapshot.failure_reasons.map(item => <li key={item.detail}><bdi dir="auto">{item.detail || 'لم يُسجَّل سبب (رسائل قديمة)'}</bdi> — {item.count.toLocaleString('ar-SA')}</li>)}</ul></div>}
     <div className="wa-columns">
       <form onSubmit={e => { e.preventDefault(); perform(async () => { await call('/settings','PUT',settings); setFeedback('تم حفظ إعدادات الإرسال'); }); }}>
         <h3>تنظيم الإرسال</h3><label>عدد الرسائل في الدفعة<input type="number" min={1} max={100} required value={settings.batch_size} onChange={e=>setSettings({...settings,batch_size:Number(e.target.value)})}/></label>
@@ -94,7 +97,7 @@ export default function WhatsAppQueuePanel() {
     </div>
     <div className="wa-history-heading"><h3>آخر الحملات</h3><button type="button" disabled={busy} onClick={()=>perform(async()=>{})}>تحديث الحالة</button></div>
     {snapshot?.campaigns.length === 0 && <p>لم تُنشأ حملات بعد.</p>}
-    <div className="wa-history">{snapshot?.campaigns.map(c=><article key={c.campaign_id}><p>{c.body}</p><span>{new Date(c.scheduled_at).toLocaleString('ar-SA')} · {c.total} عضو</span><p>قبلها المزود: {c.accepted} · بالانتظار: {c.pending} · فشلت أو تحتاج مراجعة: {c.failed}</p>
+    <div className="wa-history">{snapshot?.campaigns.map(c=><article key={c.campaign_id}><p>{c.body}</p><span>{new Date(c.scheduled_at).toLocaleString('ar-SA')} · {c.total} عضو</span><p>قبلها المزود: {c.accepted} · بالانتظار: {c.pending} · رفضها المزود أو تحتاج مراجعة: {c.failed}{c.no_phone ? ` · بدون رقم جوال: ${c.no_phone}` : ''}</p>
       {c.pending > 0 && <button disabled={busy} onClick={()=>perform(async()=>{await call(`/campaigns/${c.campaign_id}/cancel`,'POST',{});setFeedback('أُلغي ما تبقى من الحملة.');})}>إلغاء الرسائل المتبقية</button>}</article>)}</div>
   </section>;
 }

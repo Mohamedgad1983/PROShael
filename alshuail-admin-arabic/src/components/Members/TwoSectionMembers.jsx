@@ -1,5 +1,6 @@
 import React,{ useCallback,useEffect,useRef,useState } from 'react';
 import { memberService } from '../../services/memberService';
+import { downloadMemberPhonesSheet, loadAllMembers, withoutPhone } from '../../utils/memberPhonesSheet';
 import { API_BASE_URL } from '../../utils/apiConfig';
 import { logger } from '../../utils/logger';
 import ArabicSelect from './ArabicSelect';
@@ -19,6 +20,7 @@ import { getMemberStatus } from './memberDisplay';
 const TwoSectionMembers = () => {
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [downloadingPhones, setDownloadingPhones] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [currentView, setCurrentView] = useState('list'); // 'list' or 'add'
@@ -270,6 +272,29 @@ const TwoSectionMembers = () => {
     } catch (error) {
       logger.error('Export error:', { error });
       alert('حدث خطأ في تصدير البيانات');
+    }
+  };
+
+  // Every member's number, name and phone as stored, regardless of the page or filters on screen.
+  const handleDownloadPhones = async (missingOnly = false) => {
+    if (downloadingPhones) return;
+    setDownloadingPhones(true);
+    try {
+      const all = await loadAllMembers((page, limit) => memberService.getMembersList({}, page, limit));
+      if (all.length === 0) {
+        alert('لا يوجد أعضاء لتنزيلهم');
+        return;
+      }
+      if (missingOnly && withoutPhone(all).length === 0) {
+        alert('كل الأعضاء لهم أرقام جوال مسجّلة');
+        return;
+      }
+      await downloadMemberPhonesSheet(all, { missingOnly });
+    } catch (error) {
+      logger.error('Member phones export error:', { error });
+      alert('تعذر تنزيل ملف أرقام الأعضاء');
+    } finally {
+      setDownloadingPhones(false);
     }
   };
 
@@ -733,6 +758,14 @@ const TwoSectionMembers = () => {
               <button className="export-btn" onClick={handleExport}>
                 <ArrowDownTrayIcon className="btn-icon" />
                 <span>تصدير Excel</span>
+              </button>
+              <button className="export-btn" onClick={() => handleDownloadPhones(false)} disabled={downloadingPhones}>
+                <ArrowDownTrayIcon className="btn-icon" />
+                <span>{downloadingPhones ? 'جارٍ التنزيل…' : 'تنزيل أرقام الأعضاء'}</span>
+              </button>
+              <button className="export-btn" onClick={() => handleDownloadPhones(true)} disabled={downloadingPhones}>
+                <ArrowDownTrayIcon className="btn-icon" />
+                <span>الأعضاء بدون أرقام</span>
               </button>
             </div>
           </div>

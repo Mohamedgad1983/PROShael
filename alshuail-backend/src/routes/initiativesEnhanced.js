@@ -18,6 +18,7 @@ import {
     sendPushNotification
 } from '../services/notificationService.js';
 import { log } from '../utils/logger.js';
+import { alertStaff } from '../services/staffAlertService.js';
 import { broadcastToMembersSafely, campaignIdFor, shortSummary } from '../services/memberBroadcastService.js';
 
 // Member broadcasts only for initiatives members can see; marriage-support
@@ -32,6 +33,7 @@ const broadcastBlockedReason = (initiative) => {
     return null;
 };
 import {
+    COMMITTEE_BY_CHAIR_ROLE,
     INITIATIVE_ADMIN_ROLES,
     INITIATIVE_STATUSES,
     initiativeProgress,
@@ -230,8 +232,9 @@ const deliverDonationDecisionPush = async ({ donation, decision, notification })
     }
 };
 
-// Helper function to check if user is admin
-const getAdmin = async (userId) => {
+// Active privileged identity (users table first, then members) holding one of
+// the given roles.
+const getPrivilegedIdentity = async (userId, roles) => {
     if (!isUuid(userId)) {
         return null;
     }
@@ -260,7 +263,7 @@ const getAdmin = async (userId) => {
                ) privileged_identity
               ORDER BY source_priority
               LIMIT 1`,
-            [userId, INITIATIVE_ADMIN_ROLES]
+            [userId, roles]
         );
         return result.rows[0] || null;
     } catch (error) {
@@ -268,6 +271,37 @@ const getAdmin = async (userId) => {
         return null;
     }
 };
+
+const getAdmin = (userId) => getPrivilegedIdentity(userId, INITIATIVE_ADMIN_ROLES);
+
+// A marriage-committee initiative opens an approval request held by the
+// committee chair (see routes/initiativeRequests.js for the rest of the chain).
+const REQUEST_COMMITTEE = 'marriage';
+
+const openCommitteeRequest = async (client, initiativeId, actor) => {
+    await client.query(
+        `UPDATE initiatives SET request_stage = 'committee', request_stage_at = NOW() WHERE id = $1`,
+        [initiativeId]
+    );
+    await client.query(
+        `INSERT INTO initiative_request_events
+           (initiative_id, action, from_stage, to_stage, actor_id, actor_role, actor_name)
+         VALUES ($1, 'assigned_to_committee', NULL, 'committee', $2, $3,
+                 (SELECT COALESCE(NULLIF(full_name_ar, ''), NULLIF(full_name_en, ''), email) FROM users WHERE id = $2))`,
+        [initiativeId, actor.id, actor.role]
+    );
+};
+
+const alertCommitteeChair = (initiative) => alertStaff({
+    roles: Object.keys(COMMITTEE_BY_CHAIR_ROLE).filter((role) => COMMITTEE_BY_CHAIR_ROLE[role] === REQUEST_COMMITTEE),
+    title: 'مبادرة جديدة محوّلة إلى لجنة الزواج',
+    body: `الطلب رقم ${initiative.serial_number} — ${initiative.title_ar || initiative.title_en || ''}`,
+    eventType: 'initiative_request',
+    relatedId: initiative.id,
+    relatedType: 'initiative',
+    idempotencyKey: `initiative-request:assigned:${initiative.id}:${initiative.request_stage_at ? new Date(initiative.request_stage_at).getTime() : 'now'}`
+});
+const COMMITTEE_CHAIR_ROLES = Object.keys(COMMITTEE_BY_CHAIR_ROLE);
 
 // Admin middleware
 const adminOnly = async (req, res, next) => {
@@ -283,6 +317,40 @@ const adminOnly = async (req, res, next) => {
 
     req.adminUser = admin;
     next();
+};
+
+// Initiative admins, or the chair of the committee the initiative is assigned
+// to. Mount after initiativeIdRequired: the chair check reads the initiative.
+const adminOrCommitteeChair = async (req, res, next) => {
+    const userId = req.user?.id;
+    if (!userId) {
+        return res.status(401).json({ success: false, error: 'يرجى تسجيل الدخول أولاً' });
+    }
+
+    const admin = await getAdmin(userId);
+    if (admin) {
+        req.adminUser = admin;
+        return next();
+    }
+
+    const chair = await getPrivilegedIdentity(userId, COMMITTEE_CHAIR_ROLES);
+    const committee = chair ? COMMITTEE_BY_CHAIR_ROLE[chair.role] : null;
+    if (committee) {
+        try {
+            const result = await query(
+                'SELECT committee FROM initiatives WHERE id = $1',
+                [req.params.id]
+            );
+            if (result.rows[0]?.committee === committee) {
+                req.adminUser = chair;
+                req.committeeChairOf = committee;
+                return next();
+            }
+        } catch (error) {
+            log.error('Error checking initiative committee', { error: error.message });
+        }
+    }
+    return res.status(403).json({ success: false, error: 'ليس لديك صلاحية إدارة المبادرات' });
 };
 
 const donationReviewerOnly = (req, res, next) => {
@@ -315,24 +383,41 @@ const donationIdRequired = requireUuidParam('donationId');
 
 // 1. CREATE INITIATIVE (Admin Only)
 router.post('/', authenticateToken, adminOnly, async (req, res) => {
+    let client;
+    let transactionOpen = false;
     try {
         const { data, errors } = normalizeInitiativeInput(req.body);
         if (errors.length) {
             return res.status(400).json({ success: false, error: errors[0], errors });
         }
 
-        const result = await query(
+        client = await getClient();
+        await client.query('BEGIN');
+        transactionOpen = true;
+        const result = await client.query(
             `INSERT INTO initiatives
              (title, title_ar, title_en, description_ar, description_en, beneficiary_name_ar, beneficiary_name_en,
-              target_amount, current_amount, min_contribution, max_contribution, start_date, end_date, status, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11, $12, $13, $14)
+              target_amount, current_amount, min_contribution, max_contribution, start_date, end_date, status, created_by,
+              committee)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11, $12, $13, $14, $15)
              RETURNING *`,
             [data.title_ar || data.title_en, data.title_ar, data.title_en, data.description_ar, data.description_en,
              data.beneficiary_name_ar, data.beneficiary_name_en, data.target_amount ?? null,
              data.min_contribution ?? null, data.max_contribution ?? null,
-             data.start_date ?? null, data.end_date ?? null, data.status, req.adminUser.id]
+             data.start_date ?? null, data.end_date ?? null, data.status, req.adminUser.id,
+             data.committee ?? null]
         );
-        const _data = result.rows[0];
+        let _data = result.rows[0];
+        const opensRequest = _data.committee === REQUEST_COMMITTEE;
+        if (opensRequest) {
+            await openCommitteeRequest(client, _data.id, req.adminUser);
+            _data = { ..._data, request_stage: 'committee', request_stage_at: new Date() };
+        }
+        await client.query('COMMIT');
+        transactionOpen = false;
+        if (opensRequest) {
+            alertCommitteeChair(_data);
+        }
 
         res.status(201).json({
             success: true,
@@ -340,13 +425,20 @@ router.post('/', authenticateToken, adminOnly, async (req, res) => {
             initiative: _data
         });
     } catch (error) {
+        if (client && transactionOpen) {
+            try { await client.query('ROLLBACK'); } catch { /* original error stays authoritative */ }
+        }
         log.error('Create initiative error', { error: error.message, code: error.code });
         res.status(500).json({ success: false, error: 'تعذر إنشاء المبادرة، يرجى المحاولة مرة أخرى' });
+    } finally {
+        client?.release();
     }
 });
 
 // 2. UPDATE INITIATIVE (Admin Only)
 router.put('/:id', authenticateToken, adminOnly, initiativeIdRequired, async (req, res) => {
+    let client;
+    let transactionOpen = false;
     try {
         const { id } = req.params;
         const { data: updates, errors } = normalizeInitiativeInput(req.body, { partial: true });
@@ -368,14 +460,54 @@ router.put('/:id', authenticateToken, adminOnly, initiativeIdRequired, async (re
         const setClause = fields.map((key, idx) => `${key} = $${idx + 2}`).join(', ');
         const values = Object.values(updates);
 
-        const result = await query(
+        client = await getClient();
+        await client.query('BEGIN');
+        transactionOpen = true;
+        const current = await client.query(
+            'SELECT committee, request_stage FROM initiatives WHERE id = $1 FOR UPDATE',
+            [id]
+        );
+        const before = current.rows[0];
+        if (!before) {
+            await client.query('ROLLBACK');
+            transactionOpen = false;
+            return res.status(404).json({ success: false, error: 'المبادرة غير موجودة' });
+        }
+        const committeeChanges = updates.committee !== undefined && updates.committee !== before.committee;
+        // Once the chair has forwarded the request, its committee is settled.
+        if (committeeChanges && before.request_stage && before.request_stage !== 'committee') {
+            await client.query('ROLLBACK');
+            transactionOpen = false;
+            return res.status(409).json({
+                success: false,
+                code: 'INITIATIVE_REQUEST_IN_PROGRESS',
+                error: 'لا يمكن تغيير اللجنة بعد تحويل الطلب من رئيس اللجنة'
+            });
+        }
+
+        const result = await client.query(
             `UPDATE initiatives SET ${setClause} WHERE id = $1 RETURNING *`,
             [id, ...values]
         );
-        const _data = result.rows[0];
-
-        if (!_data) {
-            return res.status(404).json({ success: false, error: 'المبادرة غير موجودة' });
+        let _data = result.rows[0];
+        let opensRequest = false;
+        if (committeeChanges) {
+            if (updates.committee === REQUEST_COMMITTEE) {
+                await openCommitteeRequest(client, id, req.adminUser);
+                _data = { ..._data, request_stage: 'committee', request_stage_at: new Date() };
+                opensRequest = true;
+            } else if (before.request_stage === 'committee') {
+                await client.query(
+                    'UPDATE initiatives SET request_stage = NULL, request_stage_at = NULL WHERE id = $1',
+                    [id]
+                );
+                _data = { ..._data, request_stage: null, request_stage_at: null };
+            }
+        }
+        await client.query('COMMIT');
+        transactionOpen = false;
+        if (opensRequest) {
+            alertCommitteeChair(_data);
         }
 
         res.json({
@@ -384,8 +516,13 @@ router.put('/:id', authenticateToken, adminOnly, initiativeIdRequired, async (re
             initiative: _data
         });
     } catch (error) {
+        if (client && transactionOpen) {
+            try { await client.query('ROLLBACK'); } catch { /* original error stays authoritative */ }
+        }
         log.error('Update initiative error', { error: error.message, code: error.code });
         res.status(500).json({ success: false, error: 'تعذر تحديث المبادرة، يرجى المحاولة مرة أخرى' });
+    } finally {
+        client?.release();
     }
 });
 
@@ -470,6 +607,33 @@ router.patch('/:id/status', authenticateToken, adminOnly, initiativeIdRequired, 
     }
 });
 
+// 3b. INITIATIVES OF THE CALLER'S COMMITTEE (committee chair)
+router.get('/committee/mine', authenticateToken, async (req, res) => {
+    try {
+        const chair = await getPrivilegedIdentity(req.user?.id, COMMITTEE_CHAIR_ROLES);
+        const committee = chair ? COMMITTEE_BY_CHAIR_ROLE[chair.role] : null;
+        if (!committee) {
+            return res.status(403).json({ success: false, error: 'ليس لديك لجنة مبادرات' });
+        }
+        const result = await query(
+            `SELECT i.id, i.serial_number, i.title_ar, i.title_en, i.status, i.target_amount, i.current_amount,
+                    i.committee, i.created_at, i.request_stage,
+                    (SELECT COUNT(*)::int FROM initiative_donations d
+                      WHERE d.initiative_id = i.id
+                        AND LOWER(BTRIM(COALESCE(d.status, ''))) = 'pending') AS pending_count
+               FROM initiatives i
+              WHERE i.committee = $1
+                AND i.status IN ('active', 'completed')
+              ORDER BY i.created_at DESC`,
+            [committee]
+        );
+        res.json({ success: true, committee, initiatives: result.rows });
+    } catch (error) {
+        log.error('Committee initiatives error', { error: error.message });
+        res.status(500).json({ success: false, error: 'تعذر تحميل مبادرات اللجنة' });
+    }
+});
+
 // 4. GET ALL INITIATIVES (Admin - All statuses)
 router.get('/admin/all', authenticateToken, adminOnly, async (req, res) => {
     try {
@@ -501,7 +665,7 @@ router.get('/admin/all', authenticateToken, adminOnly, async (req, res) => {
 });
 
 // 5. GET INITIATIVE DETAILS WITH CONTRIBUTIONS (Admin)
-router.get('/:id/details', authenticateToken, adminOnly, initiativeIdRequired, async (req, res) => {
+router.get('/:id/details', authenticateToken, initiativeIdRequired, adminOrCommitteeChair, async (req, res) => {
     let client;
     let transactionOpen = false;
     try {
@@ -1071,6 +1235,18 @@ const manualContributionReceiptUpload = (req, res, next) => {
     });
 };
 
+// A financial reviewer's entry is approved on save. A committee chair's entry
+// stays pending until a reviewer approves or deletes it.
+const manualContributionRecorderOnly = (req, res, next) => {
+    if (req.committeeChairOf || DONATION_REVIEW_ROLES.has(req.adminUser?.role)) {
+        return next();
+    }
+    return res.status(403).json({
+        success: false,
+        error: 'ليس لديك صلاحية تسجيل المساهمات المالية'
+    });
+};
+
 const MANUAL_CONTRIBUTION_MAX_AMOUNT = 1_000_000;
 const MANUAL_CONTRIBUTION_STATUSES = new Set(['active', 'completed']);
 
@@ -1103,9 +1279,9 @@ const parseManualPaymentDate = (value) => {
 router.post(
     '/:id/manual-contributions',
     authenticateToken,
-    adminOnly,
-    donationReviewerOnly,
     initiativeIdRequired,
+    adminOrCommitteeChair,
+    manualContributionRecorderOnly,
     manualContributionReceiptUpload,
     async (req, res) => {
         let client;
@@ -1160,7 +1336,7 @@ router.post(
 
             // Lock order: initiative, then contribution, then receipt.
             const initiativeResult = await client.query(
-                `SELECT id, status,
+                `SELECT id, status, committee, request_stage,
                         COALESCE(NULLIF(title_ar, ''), NULLIF(title_en, ''), title) AS title
                    FROM initiatives
                   WHERE id = $1
@@ -1170,6 +1346,18 @@ router.post(
             const initiative = initiativeResult.rows[0];
             if (!initiative) {
                 return fail(404, { error: 'المبادرة غير موجودة' });
+            }
+            // Re-checked under the lock: the assignment may have changed since
+            // the access middleware read it.
+            if (req.committeeChairOf && initiative.committee !== req.committeeChairOf) {
+                return fail(403, { error: 'ليس لديك صلاحية إدارة المبادرات' });
+            }
+            // The chair's list is final once he forwards the request.
+            if (req.committeeChairOf && initiative.request_stage && initiative.request_stage !== 'committee') {
+                return fail(409, {
+                    code: 'INITIATIVE_REQUEST_FORWARDED',
+                    error: 'تم تحويل الطلب إلى المدير التنفيذي ولا يمكن إضافة مساهمين الآن'
+                });
             }
             if (!MANUAL_CONTRIBUTION_STATUSES.has(normalizeStatus(initiative.status))) {
                 return fail(409, {
@@ -1242,10 +1430,29 @@ router.post(
                    payment_reference, notes, payment_date,
                    receipt_document_id, client_request_id
                  ) VALUES ($1, $2, $3, 'bank_transfer', 'pending', $4, $5, $6, $7, $8)
-                 RETURNING id`,
+                 RETURNING *`,
                 [id, memberId, amount, reference, notes, paymentDate,
                     documentResult.rows[0].id, clientRequestId]
             );
+
+            if (req.committeeChairOf) {
+                await client.query('COMMIT');
+                transactionOpen = false;
+                savedFilePath = null;
+                log.info('Committee initiative contribution recorded for review', {
+                    donationId: inserted.rows[0].id,
+                    initiativeId: id,
+                    memberId,
+                    recordedBy: req.adminUser.id
+                });
+                return res.status(201).json({
+                    success: true,
+                    idempotent_replay: false,
+                    pending_review: true,
+                    message: 'تمت إضافة المساهمة وإرسالها للإدارة للاعتماد',
+                    donation: donationWithoutRawReceipt(inserted.rows[0])
+                });
+            }
 
             // Same transition as the review route, so the amount trigger and
             // the approval-audit constraint see an ordinary approval.
@@ -1315,8 +1522,105 @@ router.post(
     }
 );
 
+// 7c. DELETE A STAFF-ENTERED CONTRIBUTION THAT WAS NEVER REVIEWED
+// Only an entry recorded by staff (its receipt was uploaded by someone other
+// than the member) that is still pending can be removed. A member's own
+// submission is rejected with a reason instead, and reviewed rows are
+// permanent financial evidence.
+router.delete('/donations/:donationId/staff-entry', authenticateToken, adminOnly, donationReviewerOnly, donationIdRequired, async (req, res) => {
+    let client;
+    let transactionOpen = false;
+    const fail = async (status, body) => {
+        if (client && transactionOpen) {
+            await client.query('ROLLBACK');
+            transactionOpen = false;
+        }
+        return res.status(status).json({ success: false, ...body });
+    };
+    try {
+        const { donationId } = req.params;
+        client = await getClient();
+        await client.query('BEGIN');
+        transactionOpen = true;
+
+        const { rows } = await client.query(
+            `SELECT d.*, dm.uploaded_by AS _receipt_uploaded_by
+               FROM initiative_donations d
+               JOIN initiatives i ON i.id = d.initiative_id
+               LEFT JOIN documents_metadata dm ON dm.id = d.receipt_document_id
+              WHERE d.id = $1
+              FOR UPDATE OF i, d`,
+            [donationId]
+        );
+        const donation = rows[0];
+        if (!donation) {
+            return fail(404, { error: 'المساهمة غير موجودة' });
+        }
+        if (normalizeStatus(donation.status) !== 'pending'
+            || hasApprovalAudit(donation)
+            || hasRejectionAudit(donation)
+            || normalizeStatus(donation.settlement_channel) === 'gateway') {
+            return fail(409, {
+                code: 'INITIATIVE_DONATION_NOT_PENDING',
+                error: 'لا يمكن حذف مساهمة تمت مراجعتها أو سُددت إلكترونياً'
+            });
+        }
+        if (!donation._receipt_uploaded_by || donation._receipt_uploaded_by === donation.member_id) {
+            return fail(409, {
+                code: 'INITIATIVE_DONATION_NOT_STAFF_ENTRY',
+                error: 'هذه المساهمة أرسلها العضو بنفسه؛ استخدم الرفض مع ذكر السبب'
+            });
+        }
+
+        const deleted = await client.query(
+            `DELETE FROM initiative_donations
+              WHERE id = $1
+                AND LOWER(BTRIM(COALESCE(status, ''))) = 'pending'
+              RETURNING id`,
+            [donationId]
+        );
+        if (!deleted.rows[0]) {
+            return fail(409, {
+                code: 'INITIATIVE_DONATION_STATE_CHANGED',
+                error: 'تغيرت حالة المساهمة، حدّث التقرير وحاول مجدداً'
+            });
+        }
+        // The archived receipt stays on disk but leaves the member's documents.
+        await client.query(
+            `UPDATE documents_metadata SET status = 'deleted'
+              WHERE id = $1 AND status = 'active'`,
+            [donation.receipt_document_id]
+        );
+        await client.query('COMMIT');
+        transactionOpen = false;
+
+        log.info('Staff-entered initiative contribution deleted before review', {
+            donationId,
+            initiativeId: donation.initiative_id,
+            memberId: donation.member_id,
+            deletedBy: req.adminUser.id
+        });
+        return res.json({ success: true, message: 'تم حذف المساهمة' });
+    } catch (error) {
+        if (client && transactionOpen) {
+            try {
+                await client.query('ROLLBACK');
+            } catch {
+                // The original error remains authoritative.
+            }
+        }
+        log.error('Delete staff initiative contribution error', { error: error.message, code: error.code });
+        return res.status(error.code === '23514' ? 409 : 500).json({
+            success: false,
+            error: 'تعذر حذف المساهمة، يرجى المحاولة مرة أخرى'
+        });
+    } finally {
+        client?.release();
+    }
+});
+
 // 8. GET NON-CONTRIBUTORS FOR INITIATIVE (Admin Only)
-router.get('/:id/non-contributors', authenticateToken, adminOnly, initiativeIdRequired, async (req, res) => {
+router.get('/:id/non-contributors', authenticateToken, initiativeIdRequired, adminOrCommitteeChair, async (req, res) => {
     try {
         const { id } = req.params;
 

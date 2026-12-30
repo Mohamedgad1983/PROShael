@@ -13,6 +13,16 @@ fmtAmount,MarriageRequest,
 MarriageStatus,marriageSupportService,STATUS_COLORS,STATUS_LABELS_AR
 } from '../../services/marriageSupportService';
 import MarriageSupportDetail from './MarriageSupportDetail';
+import CommitteeInitiativesPanel from '../../components/Initiatives/CommitteeInitiativesPanel';
+
+// Read here rather than imported from StyledDashboard, which imports this page.
+const isMarriageCommitteeChair = () => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null')?.role === 'marriage_committee_chair';
+  } catch {
+    return false;
+  }
+};
 
 const ALL_STATUSES: MarriageStatus[] = [
   'submitted',
@@ -87,6 +97,8 @@ const MarriageSupportList: React.FC = () => {
           إدارة طلبات دعم الزواج — مراجعة، إدخال بيانات الحساب، توقيعات إقرار الدين، اعتماد رئيس الصندوق، وصرف.
         </p>
       </div>
+
+      {isMarriageCommitteeChair() && <CommitteeInitiativesPanel />}
 
       <div style={{ marginBottom: 18 }}><ReportPDFButton report={report} disabled={loading || Boolean(error)} /></div>
       {!loading && !error && <ReportSummary metrics={report.metrics} />}

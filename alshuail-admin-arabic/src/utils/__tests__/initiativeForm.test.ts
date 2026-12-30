@@ -38,4 +38,16 @@ describe('buildInitiativePayload', () => {
     expect(payload.min_contribution).toBe(10);
     expect(payload.max_contribution).toBe(500);
   });
+
+  it('sends the chosen committee and null when none is chosen', () => {
+    const base = {
+      title_ar: 'مبادرة', title_en: '', description_ar: '', description_en: '',
+      beneficiary_name_ar: '', beneficiary_name_en: '', target_amount: '',
+      min_contribution: '', max_contribution: '', start_date: '', end_date: '', status: 'active'
+    };
+
+    expect(buildInitiativePayload({ ...base, committee: 'marriage' }).committee).toBe('marriage');
+    expect(buildInitiativePayload({ ...base, committee: '' }).committee).toBeNull();
+    expect(buildInitiativePayload(base).committee).toBeNull();
+  });
 });

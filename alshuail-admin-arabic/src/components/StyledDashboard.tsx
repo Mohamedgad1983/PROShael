@@ -47,6 +47,7 @@ import InitiativesManagementNew from '../pages/admin/InitiativesManagement';
 import LoanRequestsList from '../pages/admin/LoanRequestsList';
 import TayseerIntake from '../pages/admin/TayseerIntake';
 import MarriageSupportList from '../pages/admin/MarriageSupportList';
+import InitiativeRequests from '../pages/admin/InitiativeRequests';
 // @ts-ignore
 import SubscriptionDashboard from '../pages/admin/SubscriptionDashboard';
 // @ts-ignore
@@ -646,6 +647,18 @@ interface StyledDashboardProps {
 
 export const MARRIAGE_COMMITTEE_ROLE = 'marriage_committee_chair';
 export const MARRIAGE_SUPPORT_SECTION = 'marriage-support';
+export const REQUESTS_SECTION = 'requests';
+
+// Staff roles confined to a few sections; the first one is their home.
+const RESTRICTED_ROLE_SECTIONS: Record<string, string[]> = {
+  [MARRIAGE_COMMITTEE_ROLE]: [MARRIAGE_SUPPORT_SECTION, REQUESTS_SECTION],
+  executive_director: [REQUESTS_SECTION]
+};
+
+// Roles that take part in the initiative approval chain («الطلبات»).
+const REQUEST_CHAIN_ROLES = new Set([
+  MARRIAGE_COMMITTEE_ROLE, 'executive_director', 'financial_manager', 'super_admin', 'admin'
+]);
 
 /** Role of the signed-in admin-web user (from the stored login payload). */
 export const readStoredUserRole = (): string | undefined => {
@@ -662,12 +675,15 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
   // The marriage committee chair may only use the marriage-support module:
   // one sidebar item, no other sections, and no fund-wide dashboard stats.
-  const isMarriageCommitteeChair = readStoredUserRole() === MARRIAGE_COMMITTEE_ROLE;
+  const storedRole = readStoredUserRole() || '';
+  const restrictedSections = RESTRICTED_ROLE_SECTIONS[storedRole];
+  const isMarriageCommitteeChair = Boolean(restrictedSections);
 
   // Initialize activeSection from URL path
   const getInitialSection = () => {
-    if (isMarriageCommitteeChair) {
-      return MARRIAGE_SUPPORT_SECTION;
+    if (restrictedSections) {
+      const requested = window.location.pathname.replace('/admin/', '').split('/')[0];
+      return restrictedSections.includes(requested) ? requested : restrictedSections[0];
     }
     const path = window.location.pathname;
     if (path.startsWith('/admin/')) {
@@ -778,7 +794,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
   const handleSectionChange = (sectionId: string) => {
     if (sectionId === activeSection) return;
-    if (isMarriageCommitteeChair && sectionId !== MARRIAGE_SUPPORT_SECTION) return;
+    if (restrictedSections && !restrictedSections.includes(sectionId)) return;
 
     setIsLoading(true);
 
@@ -895,14 +911,17 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
       : []),
     { id: 'loan-requests', label: '💳 تمويل السلع', icon: BanknotesIcon },
     { id: 'marriage-support', label: '💍 دعم الزواج', icon: BanknotesIcon },
+    ...(REQUEST_CHAIN_ROLES.has(storedRole)
+      ? [{ id: REQUESTS_SECTION, label: '📥 الطلبات', icon: DocumentTextIcon }]
+      : []),
     { id: 'initiatives', label: 'المبادرات', icon: LightBulbIcon },
     { id: 'diyas', label: 'الديات', icon: ScaleIcon },
     { id: 'reports', label: 'التقارير', icon: DocumentTextIcon },
   ];
 
   const visibleManagementItems = isMarriageCommitteeChair ? [] : managementItems;
-  const visibleFinancialItems = isMarriageCommitteeChair
-    ? financialItems.filter((item) => item.id === MARRIAGE_SUPPORT_SECTION)
+  const visibleFinancialItems = restrictedSections
+    ? financialItems.filter((item) => restrictedSections.includes(item.id))
     : financialItems;
 
   const menuItems = [...visibleManagementItems, ...visibleFinancialItems];
@@ -1802,6 +1821,7 @@ const StyledDashboard: React.FC<StyledDashboardProps> = ({ onLogout }) => {
 
                 {/* Marriage support (دعم الزواج) — committee chair + chairman workflow */}
                 {activeSection === 'marriage-support' && <MarriageSupportList />}
+                {activeSection === REQUESTS_SECTION && <InitiativeRequests />}
 
                 {activeSection === 'news' && <NewsManagement />}
 

@@ -191,3 +191,12 @@ describe('sendSessionTextMessage', () => {
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ phone: '+966500000001', message: 'مرحبا' });
   });
 });
+
+describe('providerDetail', () => {
+  test('keeps the provider message and masks long digit runs', () => {
+    expect(hrwhats.providerDetail({ error: { message: 'Number 966500000001 is\n not on WhatsApp' } })).toBe('Number *** is not on WhatsApp');
+    expect(hrwhats.providerDetail({ message: 'Template paused' })).toBe('Template paused');
+    expect(hrwhats.providerDetail(null)).toBeNull();
+    expect(hrwhats.providerDetail({ message: 'y'.repeat(500) })).toHaveLength(140);
+  });
+});

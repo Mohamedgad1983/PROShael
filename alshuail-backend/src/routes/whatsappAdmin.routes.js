@@ -25,14 +25,20 @@ async function providerSnapshot() {
 }
 router.get('/', handle(async (_req,res) => {
   const settings = (await query('SELECT * FROM whatsapp_delivery_settings WHERE id=true')).rows[0];
-  const counts = (await query('SELECT status,COUNT(*)::int AS count FROM whatsapp_delivery_queue GROUP BY status')).rows;
+  // A member with no number is shown on its own, not mixed into provider failures.
+  const counts = (await query(`SELECT CASE WHEN status='failed' AND failure_reason='no_phone' THEN 'no_phone' ELSE status END AS status,
+    COUNT(*)::int AS count FROM whatsapp_delivery_queue GROUP BY 1`)).rows;
+  const failureReasons = (await query(`SELECT COALESCE(failure_detail,'') AS detail,COUNT(*)::int AS count
+    FROM whatsapp_delivery_queue WHERE status IN ('failed','unknown') AND failure_reason IS DISTINCT FROM 'no_phone'
+    GROUP BY 1 ORDER BY 2 DESC LIMIT 8`)).rows;
   const campaigns = (await query(`SELECT campaign_id,MIN(body) AS body,MIN(scheduled_at) AS scheduled_at,
     COUNT(*)::int AS total,COUNT(*) FILTER(WHERE status='accepted')::int AS accepted,
     COUNT(*) FILTER(WHERE status='pending')::int AS pending,
-    COUNT(*) FILTER(WHERE status IN ('failed','unknown'))::int AS failed
+    COUNT(*) FILTER(WHERE status IN ('failed','unknown') AND failure_reason IS DISTINCT FROM 'no_phone')::int AS failed,
+    COUNT(*) FILTER(WHERE status='failed' AND failure_reason='no_phone')::int AS no_phone
     FROM whatsapp_delivery_queue WHERE campaign_id IS NOT NULL GROUP BY campaign_id ORDER BY MIN(created_at) DESC LIMIT 20`)).rows;
   const { name: providerName, state: provider } = await providerSnapshot();
-  res.json({success:true,data:{settings,counts,campaigns,provider,provider_name:providerName,worker_enabled:whatsappQueueEnabled()}});
+  res.json({success:true,data:{settings,counts,failure_reasons:failureReasons,campaigns,provider,provider_name:providerName,worker_enabled:whatsappQueueEnabled()}});
 }));
 router.get('/members', handle(async (_req,res) => {
   const {rows} = await query("SELECT id,COALESCE(NULLIF(full_name_ar,''),NULLIF(full_name,''),full_name_en,'عضو') AS name FROM members WHERE COALESCE(is_active,true)=true ORDER BY name LIMIT 1000");

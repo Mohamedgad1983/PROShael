@@ -25,7 +25,9 @@ export const ROLES = {
   // existing family member is granted (typically time-limited via the
   // multi-role system).
   MARRIAGE_COMMITTEE_CHAIR: 'marriage_committee_chair',
-  COMMITTEE_WITNESS: 'committee_witness'
+  COMMITTEE_WITNESS: 'committee_witness',
+  // Approves an initiative request after the committee chair forwards it.
+  EXECUTIVE_DIRECTOR: 'executive_director'
 };
 
 // Permission constants for importing by routes
@@ -53,7 +55,8 @@ const getArabicRoleName = (role) => {
     'member': 'عضو',
     'brouj_partner': 'مؤسسة بروز الريادة',
     'marriage_committee_chair': 'رئيس لجنة دعم الزواج',
-    'committee_witness': 'شاهد لجنة'
+    'committee_witness': 'شاهد لجنة',
+    'executive_director': 'المدير التنفيذي'
   };
   return roleNames[role] || role;
 };

@@ -3,3 +3,4 @@
 .wa-panel fieldset{border:1px solid #b6cabc;border-radius:10px;margin-bottom:16px;padding:12px}.wa-members{max-height:200px;overflow:auto;margin-top:12px}
 
 .wa-provider{margin-block:12px;padding:12px 16px;border-radius:12px;background:#fff6e5;border:1px solid #ecd9a8}.wa-provider.ready{background:#eaf6ee;border-color:#bfdcc8}.wa-provider p{margin:4px 0}.wa-provider bdi{font-family:monospace;font-size:12px}
+.wa-note{background:#fff8e6;border:1px solid #ead9a8;border-radius:10px;padding:12px 16px;font-size:13px;margin-block:0 20px}.wa-note ul{margin:8px 0 0;padding-inline-start:20px;line-height:1.9}

@@ -10,7 +10,7 @@
  */
 
 import axios from 'axios';
-import { AlertTriangle,CheckCircle2,Loader2,XCircle } from 'lucide-react';
+import { AlertTriangle,CheckCircle2,Loader2,Trash2,XCircle } from 'lucide-react';
 import React,{ useCallback,useEffect,useMemo,useState } from 'react';
 import { useNavigate,useParams } from 'react-router-dom';
 
@@ -98,6 +98,10 @@ type ReviewDialog = {
 };
 
 const DONATION_REVIEW_ROLES = new Set(['super_admin', 'admin', 'financial_manager']);
+// A committee chair records transfers for his committee's initiatives; they
+// stay pending until a financial reviewer approves or deletes them.
+const COMMITTEE_CHAIR_ROLES = new Set(['marriage_committee_chair']);
+const COMMITTEE_CHAIR_HOME = '/admin/marriage-support';
 
 const storedAdminRole = () => {
     try {
@@ -177,7 +181,7 @@ const donationDate = (donation: Donation) => reportDate(
 );
 const entrySourceLabels: Record<string, string> = {
     gateway: 'دفع عبر التطبيق',
-    staff_entry: 'إدخال يدوي من الإدارة',
+    staff_entry: 'إدخال يدوي',
     member_transfer: 'حوالة رفعها العضو'
 };
 const entrySourceLabel = (donation: Donation) => entrySourceLabels[donation.entry_source || ''] || '—';
@@ -214,6 +218,8 @@ const InitiativeReport = () => {
 
     const API_URL = API_BASE_URL;
     const canReviewDonations = DONATION_REVIEW_ROLES.has(storedAdminRole());
+    const isCommitteeChair = COMMITTEE_CHAIR_ROLES.has(storedAdminRole());
+    const canRecordContributions = canReviewDonations || isCommitteeChair;
 
     const fetchInitiativeReport = useCallback(async () => {
         try {
@@ -323,6 +329,30 @@ const InitiativeReport = () => {
             // Always reload the authoritative initiative row and contribution
             // list so current_amount, stats, and the status badge move together.
             await fetchInitiativeReport();
+        } catch (error) {
+            setActionError(actionErrorMessage(error));
+        } finally {
+            setReviewingDonationId(null);
+        }
+    };
+
+    const handleDeleteStaffEntry = async (donation: Donation) => {
+        if (reviewingDonationId !== null) return;
+        const name = donation.donor.full_name || donation.donor.full_name_en || 'العضو';
+        if (!window.confirm(`حذف مساهمة ${name} بقيمة ${reportNumber(donation.amount)} ر.س؟ لن يصل للعضو أي إشعار.`)) {
+            return;
+        }
+        setReviewingDonationId(donation.id);
+        setActionError(null);
+        setActionSuccess(null);
+        try {
+            const token = localStorage.getItem('token');
+            const response = await axios.delete(
+                `${API_URL}/initiatives-enhanced/donations/${encodeURIComponent(String(donation.id))}/staff-entry`,
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+            setActionSuccess(response.data?.message || 'تم حذف المساهمة');
+            await Promise.all([fetchInitiativeReport(), fetchNonContributors()]);
         } catch (error) {
             setActionError(actionErrorMessage(error));
         } finally {
@@ -520,22 +550,22 @@ const InitiativeReport = () => {
             <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                 <div>
                     <button
-                        onClick={() => navigate('/admin/initiatives')}
+                        onClick={() => navigate(isCommitteeChair ? COMMITTEE_CHAIR_HOME : '/admin/initiatives')}
                         className="text-blue-600 hover:text-blue-700 mb-2 flex items-center gap-2"
                     >
-                        ← العودة للمبادرات
+                        {isCommitteeChair ? '← العودة لصفحة اللجنة' : '← العودة للمبادرات'}
                     </button>
                     <h1 className="text-3xl font-bold text-gray-800">{initiative.title_ar || 'تقرير المبادرة'}</h1>
                 </div>
                 <div className="flex flex-wrap gap-3">
-                    {canReviewDonations && ['active', 'completed'].includes(initiative.status) && (
+                    {canRecordContributions && ['active', 'completed'].includes(initiative.status) && (
                         <button
                             type="button"
                             onClick={() => { setActionSuccess(null); setManualDialogOpen(true); }}
                             className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 font-bold text-white transition-all hover:bg-emerald-700 hover:shadow-lg"
                         >
                             <span aria-hidden="true">＋</span>
-                            <span>إضافة مساهمة يدوية</span>
+                            <span>{isCommitteeChair ? 'إضافة مساهم' : 'إضافة مساهمة يدوية'}</span>
                         </button>
                     )}
                     <button
@@ -592,7 +622,7 @@ const InitiativeReport = () => {
                         onChange={(e) => setSearchTerm(e.target.value)}
                         className="flex-1 px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
-                    {activeTab === 'non-contributors' && nonContributors.length > 0 && (
+                    {activeTab === 'non-contributors' && nonContributors.length > 0 && !isCommitteeChair && (
                         <button
                             onClick={handleNotifyNonContributors}
                             disabled={sendingNotification}
@@ -744,6 +774,18 @@ const InitiativeReport = () => {
                                                                 )}
                                                                 اعتماد
                                                             </button>
+                                                            {donation.entry_source === 'staff_entry' ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeleteStaffEntry(donation)}
+                                                                disabled={reviewingDonationId !== null}
+                                                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-bold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                aria-label={`حذف مساهمة ${donation.donor.full_name || donation.donor.full_name_en || ''}`}
+                                                            >
+                                                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                                                حذف
+                                                            </button>
+                                                            ) : (
                                                             <button
                                                                 type="button"
                                                                 onClick={() => openReviewDialog('reject', donation)}
@@ -754,6 +796,7 @@ const InitiativeReport = () => {
                                                                 <XCircle className="h-4 w-4" aria-hidden="true" />
                                                                 رفض
                                                             </button>
+                                                            )}
                                                         </div>
                                                     ) : reviewStatus === 'pending' ? (
                                                         <span className="text-sm text-slate-500">بانتظار المسؤول المالي</span>
@@ -847,6 +890,7 @@ const InitiativeReport = () => {
                     initiativeId={id}
                     initiativeTitle={initiative.title_ar || initiative.title_en || 'المبادرة'}
                     members={manualContributionMembers}
+                    pendingReview={isCommitteeChair}
                     onClose={() => setManualDialogOpen(false)}
                     onSaved={handleManualContributionSaved}
                 />

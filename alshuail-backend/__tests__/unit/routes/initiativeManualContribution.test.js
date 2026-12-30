@@ -15,6 +15,7 @@ const ROLE_IDS = {
   financial_manager: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
   operational_manager: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
   member: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6',
+  marriage_committee_chair: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7',
 };
 
 jest.unstable_mockModule('../../../src/services/database.js', () => ({
@@ -67,24 +68,30 @@ const RECEIPT_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const REQUEST_ID = '99999999-9999-4999-8999-999999999999';
 const URL = `/api/initiatives-enhanced/${INITIATIVE_ID}/manual-contributions`;
 
+let assignedCommittee = 'marriage';
+
 const statements = () => mockClientQuery.mock.calls.map(([sql]) => String(sql).trim());
 
 const configureTransaction = ({
-  initiative = { id: INITIATIVE_ID, status: 'active', title: 'عانية زواج' },
+  initiative = { id: INITIATIVE_ID, status: 'active', committee: 'marriage', title: 'عانية زواج' },
   member = { id: MEMBER_ID, full_name: 'عضو الاختبار' },
   replay = null,
   insertError = null,
+  lockedDonation = null,
 } = {}) => {
   mockClientQuery.mockImplementation((sql, params = []) => {
     const statement = String(sql).trim();
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(statement)) return { rows: [] };
+    if (statement.includes('FROM initiative_donations d')) return { rows: lockedDonation ? [lockedDonation] : [] };
+    if (statement.startsWith('DELETE FROM initiative_donations')) return { rows: [{ id: DONATION_ID }] };
+    if (statement.startsWith('UPDATE documents_metadata')) return { rows: [] };
     if (statement.includes('FROM initiatives')) return { rows: initiative ? [initiative] : [] };
     if (statement.includes('client_request_id = $2')) return { rows: replay ? [replay] : [] };
     if (statement.includes('FROM members')) return { rows: member ? [member] : [] };
     if (statement.startsWith('INSERT INTO documents_metadata')) return { rows: [{ id: RECEIPT_ID }] };
     if (statement.startsWith('INSERT INTO initiative_donations')) {
       if (insertError) throw insertError;
-      return { rows: [{ id: DONATION_ID }] };
+      return { rows: [{ id: DONATION_ID, status: 'pending', member_id: MEMBER_ID, receipt_url: 'private/path.jpg' }] };
     }
     if (statement.startsWith('UPDATE initiative_donations')) {
       return {
@@ -119,10 +126,18 @@ beforeEach(() => {
   mockUpload.mockResolvedValue({ path: `${MEMBER_ID}/receipts/x.jpg`, size: 1200, type: 'image/jpeg' });
   mockPersistMemberNotification.mockResolvedValue({ notificationId: 'n-1', created: true });
   mockSendPushNotification.mockResolvedValue({ success: true });
-  mockQuery.mockImplementation((_sql, params = []) => {
+  mockQuery.mockImplementation((sql, params = []) => {
+    const statement = String(sql);
+    if (statement.includes('SELECT committee FROM initiatives')) {
+      return { rows: [{ committee: assignedCommittee }] };
+    }
+    if (statement.includes('WHERE i.committee = $1')) {
+      return { rows: [{ id: INITIATIVE_ID, title_ar: 'عانية زواج', status: 'active', pending_count: 1 }] };
+    }
     const role = Object.entries(ROLE_IDS).find(([, id]) => id === params[0])?.[0];
     return { rows: role && (params[1] || []).includes(role) ? [{ id: params[0], role }] : [] };
   });
+  assignedCommittee = 'marriage';
   configureTransaction();
 });
 
@@ -231,5 +246,152 @@ describe('manual initiative contribution recorded by staff', () => {
     expect(statements()).toContain('ROLLBACK');
     expect(mockDelete).toHaveBeenCalledWith(`${MEMBER_ID}/receipts/x.jpg`);
     expect(mockPersistMemberNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('committee chair records a transfer for review', () => {
+  test('the entry stays pending: no approval and no member notification', async () => {
+    const response = await post({ role: 'marriage_committee_chair' });
+
+    expect(response.status).toBe(201);
+    expect(response.body.pending_review).toBe(true);
+    expect(response.body.donation.status).toBe('pending');
+    expect(response.body.donation.receipt_url).toBeUndefined();
+    expect(statements().some((sql) => sql.startsWith('UPDATE initiative_donations'))).toBe(false);
+    expect(statements()).toContain('COMMIT');
+    expect(mockPersistMemberNotification).not.toHaveBeenCalled();
+    expect(mockSendPushNotification).not.toHaveBeenCalled();
+
+    const documentCall = mockClientQuery.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO documents_metadata'));
+    expect(documentCall[1][1]).toBe(ROLE_IDS.marriage_committee_chair);
+  });
+
+  test.each([['another committee', 'diyas'], ['no committee', null]])(
+    'is refused on an initiative assigned to %s',
+    async (_label, committee) => {
+      assignedCommittee = committee;
+      const response = await post({ role: 'marriage_committee_chair' });
+      expect(response.status).toBe(403);
+      expect(mockGetClient).not.toHaveBeenCalled();
+    }
+  );
+
+  test('is refused when the initiative is reassigned before the write', async () => {
+    configureTransaction({ initiative: { id: INITIATIVE_ID, status: 'active', committee: 'diyas', title: 'x' } });
+    const response = await post({ role: 'marriage_committee_chair' });
+    expect(response.status).toBe(403);
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(statements()).toContain('ROLLBACK');
+  });
+
+  test('can open the report of his committee initiative only', async () => {
+    assignedCommittee = 'service_suspension';
+    const response = await request(app)
+      .get(`/api/initiatives-enhanced/${INITIATIVE_ID}/details`)
+      .set('x-test-role', 'marriage_committee_chair');
+    expect(response.status).toBe(403);
+  });
+
+  test('lists the initiatives of his committee', async () => {
+    const response = await request(app)
+      .get('/api/initiatives-enhanced/committee/mine')
+      .set('x-test-role', 'marriage_committee_chair');
+
+    expect(response.status).toBe(200);
+    expect(response.body.committee).toBe('marriage');
+    expect(response.body.initiatives).toHaveLength(1);
+    const listCall = mockQuery.mock.calls.find(([sql]) => String(sql).includes('WHERE i.committee = $1'));
+    expect(listCall[1]).toEqual(['marriage']);
+  });
+
+  test('the committee list is not for other roles', async () => {
+    const response = await request(app)
+      .get('/api/initiatives-enhanced/committee/mine')
+      .set('x-test-role', 'financial_manager');
+    expect(response.status).toBe(403);
+  });
+
+  test('cannot approve, reject or delete a contribution', async () => {
+    for (const [method, path] of [
+      ['patch', `/donations/${DONATION_ID}/approve`],
+      ['patch', `/donations/${DONATION_ID}/reject`],
+      ['delete', `/donations/${DONATION_ID}/staff-entry`],
+    ]) {
+      const response = await request(app)[method](`/api/initiatives-enhanced${path}`)
+        .set('x-test-role', 'marriage_committee_chair');
+      expect(response.status).toBe(403);
+    }
+    expect(mockGetClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('reviewer deletes a staff entry that was never reviewed', () => {
+  const STAFF_ID = ROLE_IDS.marriage_committee_chair;
+  const pendingStaffEntry = (overrides = {}) => ({
+    id: DONATION_ID,
+    initiative_id: INITIATIVE_ID,
+    member_id: MEMBER_ID,
+    status: 'pending',
+    settlement_channel: 'manual_bank_transfer',
+    receipt_document_id: RECEIPT_ID,
+    _receipt_uploaded_by: STAFF_ID,
+    approved_by: null,
+    approval_date: null,
+    rejection_reason: null,
+    rejected_by_id: null,
+    rejected_at: null,
+    ...overrides,
+  });
+  const remove = (role = 'financial_manager') => request(app)
+    .delete(`/api/initiatives-enhanced/donations/${DONATION_ID}/staff-entry`)
+    .set('x-test-role', role);
+
+  test('removes the row and retires its receipt', async () => {
+    configureTransaction({ lockedDonation: pendingStaffEntry() });
+    const response = await remove();
+
+    expect(response.status).toBe(200);
+    const sql = statements();
+    expect(sql.some((statement) => statement.startsWith('DELETE FROM initiative_donations'))).toBe(true);
+    expect(sql.some((statement) => statement.startsWith('UPDATE documents_metadata'))).toBe(true);
+    expect(sql).toContain('COMMIT');
+    expect(mockPersistMemberNotification).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an approved contribution', { status: 'completed', approved_by: STAFF_ID, approval_date: '2026-12-27' }],
+    ['a rejected contribution', { status: 'rejected', rejection_reason: 'x', rejected_by_id: STAFF_ID, rejected_at: '2026-12-27' }],
+    ['a gateway payment', { settlement_channel: 'gateway' }],
+    ['a transfer the member uploaded himself', { _receipt_uploaded_by: MEMBER_ID }],
+  ])('refuses %s', async (_label, overrides) => {
+    configureTransaction({ lockedDonation: pendingStaffEntry(overrides) });
+    const response = await remove();
+
+    expect(response.status).toBe(409);
+    expect(statements().some((statement) => statement.startsWith('DELETE'))).toBe(false);
+    expect(statements()).toContain('ROLLBACK');
+  });
+
+  test('returns 404 for an unknown contribution', async () => {
+    const response = await remove();
+    expect(response.status).toBe(404);
+  });
+
+  test('is limited to financial reviewers', async () => {
+    const response = await remove('operational_manager');
+    expect(response.status).toBe(403);
+  });
+});
+
+describe('initiative committee input', () => {
+  test('accepts the three committees and null, refuses anything else', async () => {
+    const { normalizeInitiativeInput } = await import('../../../src/utils/initiativeInput.js');
+    for (const committee of ['marriage', 'service_suspension', 'diyas']) {
+      expect(normalizeInitiativeInput({ committee }, { partial: true })).toEqual({ data: { committee }, errors: [] });
+    }
+    expect(normalizeInitiativeInput({ committee: '' }, { partial: true }).data.committee).toBeNull();
+    expect(normalizeInitiativeInput({ committee: 'finance' }, { partial: true }).errors).toHaveLength(1);
+    expect(normalizeInitiativeInput({ title_ar: 'x' }).data).not.toHaveProperty('committee');
   });
 });
