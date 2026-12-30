@@ -55,6 +55,15 @@ export function extractMessageId(data) {
 
 const failure = (error, status) => ({ success: false, error, status, provider: PROVIDER });
 
+// The provider's own short explanation of a rejection, safe to store: no long
+// digit runs (phone numbers, ids) and never more than a line.
+export function providerDetail(data) {
+  const raw = [data?.error?.message, data?.message, data?.error, data?.errors?.[0]?.message]
+    .find(value => typeof value === 'string' && value.trim());
+  if (!raw) { return null; }
+  return raw.replace(/\s+/g, ' ').replace(/\d{6,}/g, '***').trim().slice(0, 140) || null;
+}
+
 async function post(path, payload, options) {
   const authToken = token();
   const base = baseUrl();
@@ -83,6 +92,8 @@ async function post(path, payload, options) {
           : 'failed';
     log.warn('[hrwhats] message not accepted', { httpStatus: response.status, outcome: status });
     const result = failure(`HRwhats request failed (HTTP ${response.status})`, status);
+    result.httpStatus = response.status;
+    result.providerDetail = providerDetail(data);
     // 401/403: the key is wrong or revoked; 429: rate limited. The request was
     // rejected, so nothing was sent and the job can safely go back to the queue.
     if (response.status === 401 || response.status === 403) { result.providerHalt = 'auth'; }

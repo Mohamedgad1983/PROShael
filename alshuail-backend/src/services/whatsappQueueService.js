@@ -95,6 +95,20 @@ async function lookupInitiativeCardUrl(client, campaignId) {
 }
 
 // One session lock serializes ALL server processes, including deployments.
+// Why a job ended failed or unknown, in the queue's small vocabulary, plus the
+// provider's HTTP status and short message when there is one.
+export function failureOf(status, result = {}) {
+  if (status !== 'failed' && status !== 'unknown') { return { reason: null, detail: null }; }
+  if (result.failureReason === 'no_phone') { return { reason: 'no_phone', detail: null }; }
+  const parts = [];
+  if (Number.isInteger(result.httpStatus)) { parts.push(`HTTP ${result.httpStatus}`); }
+  if (typeof result.providerDetail === 'string' && result.providerDetail.trim()) { parts.push(result.providerDetail.trim()); }
+  return {
+    reason: status === 'unknown' ? 'outcome_unknown' : 'provider_rejected',
+    detail: parts.join(' · ').slice(0, 200) || null,
+  };
+}
+
 // A job left sending after a crash is ambiguous and never automatically resent.
 export async function processWhatsAppBatch(deps = {}) {
   const client = await (deps.getClient || getClient)();
@@ -104,7 +118,7 @@ export async function processWhatsAppBatch(deps = {}) {
     const lock = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [LOCK_ID]);
     locked = lock.rows[0]?.locked === true;
     if (!locked) { return { attempted: 0 }; }
-    await client.query("UPDATE whatsapp_delivery_queue SET status='unknown',completed_at=NOW() WHERE status='sending'");
+    await client.query("UPDATE whatsapp_delivery_queue SET status='unknown',failure_reason='outcome_unknown',completed_at=NOW() WHERE status='sending'");
     const settings = (await client.query('SELECT *, next_batch_at <= NOW() AS due FROM whatsapp_delivery_settings WHERE id=true')).rows[0];
     if (!settings?.enabled || !settings.due) { return { attempted: 0 }; }
     if (!deps.send && !(await providerReady(false))) { return { attempted:0 }; }
@@ -156,6 +170,10 @@ export async function processWhatsAppBatch(deps = {}) {
           }
         }
       }
+      // No number to send to: nothing to ask the provider, and the admin must see why.
+      if (!result && !(typeof phone === 'string' && phone.trim())) {
+        result = { success: false, status: 'failed', failureReason: 'no_phone' };
+      }
       if (!result) {
         attempted++;
         paceNext = true;
@@ -190,8 +208,9 @@ export async function processWhatsAppBatch(deps = {}) {
         break;
       }
       const status = result.skipped ? 'skipped' : result.success ? 'accepted' : result.status === 'unknown' ? 'unknown' : 'failed';
-      await client.query(`UPDATE whatsapp_delivery_queue SET status=$2,provider_message_id=$3,completed_at=NOW() WHERE id=$1`,
-        [job.id, status, result.messageId || null]);
+      const failure = failureOf(status, result);
+      await client.query(`UPDATE whatsapp_delivery_queue SET status=$2,provider_message_id=$3,failure_reason=$4,failure_detail=$5,completed_at=NOW() WHERE id=$1`,
+        [job.id, status, result.messageId || null, failure.reason, failure.detail]);
       await client.query("UPDATE whatsapp_delivery_settings SET next_batch_at=NOW()+($1::text||' seconds')::interval WHERE id=true", [settings.interval_seconds]);
     }
     return { attempted };

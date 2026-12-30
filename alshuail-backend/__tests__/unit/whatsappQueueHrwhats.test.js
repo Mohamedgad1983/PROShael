@@ -22,7 +22,7 @@ jest.unstable_mockModule('../../src/services/firebaseService.js', () => ({}));
 jest.unstable_mockModule('../../src/services/database.js', () => ({ query: jest.fn(), getClient: jest.fn() }));
 jest.unstable_mockModule('../../src/utils/logger.js', () => ({ log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
-const { processWhatsAppBatch, enqueueWhatsApp, sendPacingMs } = await import('../../src/services/whatsappQueueService.js');
+const { processWhatsAppBatch, enqueueWhatsApp, sendPacingMs, failureOf } = await import('../../src/services/whatsappQueueService.js');
 const { deliverWhatsAppNotification } = await import('../../src/services/notificationService.js');
 
 const MEMBER = '11111111-1111-1111-1111-111111111111';
@@ -31,6 +31,7 @@ const STAFF_MEMBER = '22222222-2222-2222-2222-222222222222';
 function fakeClient({ jobs, recipients = {}, batchSize = 10 }) {
   const pending = [...jobs];
   const updates = [];
+  const reasons = [];
   const calls = [];
   const client = {
     release: jest.fn(),
@@ -45,10 +46,10 @@ function fakeClient({ jobs, recipients = {}, batchSize = 10 }) {
     if (sql.startsWith('SELECT enabled FROM whatsapp_delivery_settings')) { return { rows: [{ enabled: true }] }; }
     if (sql.includes("SET status='sending'")) { const job = pending.shift(); return { rows: job ? [job] : [] }; }
     if (sql.includes('FROM members m')) { return { rows: recipients[params[0]] ? [recipients[params[0]]] : [] }; }
-    if (sql.includes('SET status=$2')) { updates.push({ id: params[0], status: params[1], messageId: params[2] }); return { rows: [] }; }
+    if (sql.includes('SET status=$2')) { updates.push({ id: params[0], status: params[1], messageId: params[2] }); reasons.push({ id: params[0], reason: params[3], detail: params[4] }); return { rows: [] }; }
     return { rows: [], rowCount: 0 };
   }
-  return { client, updates, calls };
+  return { client, updates, reasons, calls };
 }
 
 const job = (overrides) => ({
@@ -262,5 +263,38 @@ describe('enqueueWhatsApp and pacing config', () => {
     expect(sendPacingMs('abc')).toBe(500);
     process.env.WHATSAPP_QUEUE_SEND_DELAY_MS = '1200';
     expect(sendPacingMs()).toBe(1200);
+  });
+});
+
+describe('failure reasons', () => {
+  test('a member with no number fails as no_phone without calling the provider', async () => {
+    const { client, updates, reasons } = fakeClient({
+      jobs: [job({ id: 'n1', member_id: MEMBER })],
+      recipients: { [MEMBER]: { phone: null, whatsapp_number: '  ', is_active: true, preferences: null } },
+    });
+    const result = await processWhatsAppBatch({ getClient: () => Promise.resolve(client), sleep: jest.fn(), pacingMs: 0 });
+    expect(result).toEqual({ attempted: 0 });
+    expect(mockHrSend).not.toHaveBeenCalled();
+    expect(updates).toEqual([{ id: 'n1', status: 'failed', messageId: null }]);
+    expect(reasons).toEqual([{ id: 'n1', reason: 'no_phone', detail: null }]);
+  });
+
+  test('a provider rejection keeps the HTTP status and the provider message', async () => {
+    const { client, reasons } = fakeClient({ jobs: [job({ id: 'r1', phone: '966500000001' }), job({ id: 'r2', phone: '966500000002' }), job({ id: 'r3', phone: '966500000003' })] });
+    mockHrSend
+      .mockResolvedValueOnce({ success: false, status: 'failed', httpStatus: 400, providerDetail: 'Recipient is not a WhatsApp user' })
+      .mockResolvedValueOnce({ success: false, status: 'unknown' })
+      .mockResolvedValueOnce({ success: true, messageId: 'w9', status: 'accepted' });
+    await processWhatsAppBatch({ getClient: () => Promise.resolve(client), sleep: jest.fn(), pacingMs: 0 });
+    expect(reasons).toEqual([
+      { id: 'r1', reason: 'provider_rejected', detail: 'HTTP 400 · Recipient is not a WhatsApp user' },
+      { id: 'r2', reason: 'outcome_unknown', detail: null },
+      { id: 'r3', reason: null, detail: null },
+    ]);
+  });
+
+  test('failureOf caps the stored detail', () => {
+    expect(failureOf('failed', { httpStatus: 422, providerDetail: 'x'.repeat(400) }).detail).toHaveLength(200);
+    expect(failureOf('skipped', { failureReason: 'no_phone' })).toEqual({ reason: null, detail: null });
   });
 });
